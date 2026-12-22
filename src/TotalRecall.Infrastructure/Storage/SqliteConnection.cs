@@ -21,6 +21,46 @@ public static class SqliteConnection
     public const int DefaultBusyTimeoutMs = 5000;
 
     /// <summary>
+    /// Open an existing database file for reading only: no file is created, no write is possible,
+    /// and no pragma that writes (journal_mode, synchronous) is issued. For readers that must never
+    /// change the store or wait long on it, such as a SessionStart hook. A WAL-mode database stays
+    /// readable while another process holds the write lock; <paramref name="busyTimeoutMs"/> bounds
+    /// the wait for the rarer locks (a checkpoint, a recovery).
+    /// </summary>
+    public static MsSqliteConnection OpenReadOnly(string dbPath, int busyTimeoutMs)
+    {
+        ArgumentNullException.ThrowIfNull(dbPath);
+        if (busyTimeoutMs < 1)
+            throw new ArgumentOutOfRangeException(nameof(busyTimeoutMs), busyTimeoutMs, "The busy timeout must be at least 1 ms.");
+
+        var csb = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,
+            Pooling = false,
+            DefaultTimeout = (busyTimeoutMs + 999) / 1000,
+        };
+        var conn = new MsSqliteConnection(csb.ConnectionString);
+        try
+        {
+            conn.Open();
+            conn.EnableExtensions(true);
+            conn.LoadExtension(ResolveVecExtensionPath());
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA busy_timeout=" + busyTimeoutMs.ToString(CultureInfo.InvariantCulture) + ";";
+                cmd.ExecuteNonQuery();
+            }
+            return conn;
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Open a SQLite connection, load the sqlite-vec extension, and apply
     /// the standard pragmas (WAL, foreign keys, synchronous=NORMAL).
     /// </summary>

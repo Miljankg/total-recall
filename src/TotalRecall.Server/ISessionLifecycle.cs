@@ -5,6 +5,7 @@
 // notifications/initialized fire-and-forget hook both go through this
 // interface so unit tests can swap in a hand-rolled fake.
 
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -38,6 +39,13 @@ public interface ISessionLifecycle
     /// once. Lets handlers branch on whether they hit the cached path.
     /// </summary>
     bool IsInitialized { get; }
+
+    /// <summary>
+    /// <paramref name="result"/> (this lifecycle's own result) with its context rebuilt to leave out
+    /// what the SessionStart hook already delivered (<see cref="StartupDelivery"/>). Upkeep, counts
+    /// and every other field are unchanged. The default changes nothing.
+    /// </summary>
+    SessionInitResult WithoutDelivered(SessionInitResult result, IReadOnlySet<StartupDelivery.Item> delivered) => result;
 
     /// <summary>
     /// Stable session identifier generated at construction. Exposed so

@@ -35,7 +35,8 @@ namespace TotalRecall.Infrastructure.Storage;
 /// </summary>
 public static class TierV2DataMigration
 {
-    private const string Flag = "tier_v2_migrated";
+    /// <summary>The _meta key set (to "1") once the migration has run on a database.</summary>
+    public const string Flag = "tier_v2_migrated";
 
     // The 18 content columns shared by pinned_*, hot_* and warm_* tables. Hot
     // additionally carries `sticky` (set separately after the copy); it is not

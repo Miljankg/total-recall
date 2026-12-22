@@ -17,6 +17,11 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PLUGIN_ROOT/hooks/task-nudge/run.sh\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PLUGIN_ROOT/hooks/session-context/run.sh\"",
+            "timeout": 10
           }
         ]
       },

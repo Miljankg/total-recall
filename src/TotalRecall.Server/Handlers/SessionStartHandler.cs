@@ -1,5 +1,6 @@
 // src/TotalRecall.Server/Handlers/SessionStartHandler.cs
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,7 +18,7 @@ namespace TotalRecall.Server.Handlers;
 public sealed class SessionStartHandler : IToolHandler
 {
     private static readonly JsonElement _inputSchema = JsonDocument.Parse("""
-        {"type":"object","properties":{},"required":[]}
+        {"type":"object","properties":{"delivered":{"type":"string","description":"The token the SessionStart hook's memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; everything else, upkeep included, is unchanged."}},"required":[]}
         """).RootElement.Clone();
 
     private readonly ISessionLifecycle _sessionLifecycle;
@@ -27,6 +28,7 @@ public sealed class SessionStartHandler : IToolHandler
     private readonly TimeProvider _time;
     private readonly IArchivePass? _archivePass;
     private readonly CurrentHost? _currentHost;
+    private readonly Func<string, IReadOnlySet<StartupDelivery.Item>?>? _readDelivery;
 
     /// <summary>A call that took longer than this gets no notice: the model's
     /// own tool timeout is near, and a notice that is not shown must not be recorded.</summary>
@@ -39,7 +41,8 @@ public sealed class SessionStartHandler : IToolHandler
         WhatsNewService? whatsNew = null,
         TimeProvider? timeProvider = null,
         IArchivePass? archivePass = null,
-        CurrentHost? currentHost = null)
+        CurrentHost? currentHost = null,
+        Func<string, IReadOnlySet<StartupDelivery.Item>?>? readDelivery = null)
     {
         _sessionLifecycle = sessionLifecycle
             ?? throw new ArgumentNullException(nameof(sessionLifecycle));
@@ -49,6 +52,7 @@ public sealed class SessionStartHandler : IToolHandler
         _time = timeProvider ?? TimeProvider.System;
         _archivePass = archivePass;
         _currentHost = currentHost;
+        _readDelivery = readDelivery;
     }
 
     public string Name => "session_start";
@@ -72,6 +76,23 @@ public sealed class SessionStartHandler : IToolHandler
 
         var started = _time.GetTimestamp();
         var result = await _sessionLifecycle.EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        // What the SessionStart hook already delivered is left out of the context (StartupDelivery).
+        // A missing, unknown or unreadable token leaves the result as it is; nothing here may fail
+        // session_start.
+        if (_readDelivery is not null && ReadString(arguments, "delivered") is { } token)
+        {
+            try
+            {
+                if (_readDelivery(token) is { } delivered)
+                    result = _sessionLifecycle.WithoutDelivered(result, delivered);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                try { ExceptionLogger.LogChain("[total-recall] session_start: leaving out what the hook delivered", ex); } catch { /* logging must not throw */ }
+            }
+        }
 
         // Startup flush: drain any backlog that survived a prior process.
         // FlushAsync is internally fault-tolerant (CortexUnreachableException
@@ -133,14 +154,16 @@ public sealed class SessionStartHandler : IToolHandler
     // The optional string argument `host` (the calling client's name). Every
     // other shape of arguments (absent, null, non-object, non-string value) is
     // read as "no host".
-    private static string? ReadHost(JsonElement? arguments)
+    private static string? ReadHost(JsonElement? arguments) => ReadString(arguments, "host");
+
+    private static string? ReadString(JsonElement? arguments, string name)
     {
         if (arguments is { } args
             && args.ValueKind == JsonValueKind.Object
-            && args.TryGetProperty("host", out var hostEl)
-            && hostEl.ValueKind == JsonValueKind.String)
+            && args.TryGetProperty(name, out var el)
+            && el.ValueKind == JsonValueKind.String)
         {
-            return hostEl.GetString();
+            return el.GetString();
         }
         return null;
     }

@@ -241,6 +241,12 @@ public static class MigrationRunner
     };
 
     /// <summary>
+    /// The schema version <see cref="RunMigrations"/> brings a database to: the highest
+    /// <c>_schema_version.version</c> of a current database.
+    /// </summary>
+    public static int LatestVersion => Migrations.Length;
+
+    /// <summary>
     /// Apply any pending migrations to <paramref name="conn"/>. Idempotent:
     /// safe to call repeatedly on an already-migrated database.
     /// </summary>

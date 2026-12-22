@@ -54,6 +54,8 @@ export const SHIM_TEST_TARGETS = [
   'hooks/live-marker/',
   'hooks/compaction-breadcrumb/',
   'hooks/task-nudge/',
+  'hooks/session-context/',
+  'evals/startup-memory/',
   'hooks/panel/',
 ];
 
