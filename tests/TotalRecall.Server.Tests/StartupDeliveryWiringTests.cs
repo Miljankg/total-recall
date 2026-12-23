@@ -1,15 +1,21 @@
 // tests/TotalRecall.Server.Tests/StartupDeliveryWiringTests.cs
 //
-// The startup-context command's production entry (StartupContextCommand.Run), which reads config.toml
-// and the data directory from the environment, run as Program runs it.
+// The SessionStart memory hook and session_start, wired as they ship: the hook's production entry
+// (StartupContextCommand.Run, which reads config.toml and the data directory from the environment)
+// and a session_start from the production composition (ServerComposition), whose delivery reader is
+// the one Program's `serve` gets. StartupDeliveryTests covers each part with the parts injected; this
+// file fails if the wiring between them breaks and the duplicate comes back.
 
 namespace TotalRecall.Server.Tests;
 
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Storage;
@@ -22,6 +28,7 @@ using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 public sealed class StartupDeliveryWiringTests : IDisposable
 {
     private const string Pin = "PIN-ALPHA: every commit message starts with [LRK-42].";
+    private const string HotMemory = "HOT-BETA: the staging database is named heron-stg-7.";
 
     private readonly Dictionary<string, string?> _saved = new();
     private readonly ClaudeFixtureHome _home = new();
@@ -76,6 +83,16 @@ public sealed class StartupDeliveryWiringTests : IDisposable
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
+    private static async Task<JsonElement> Call(ServerCompositionHandles handles, string tool, string arguments)
+    {
+        Assert.True(handles.Registry.TryGet(tool, out var handler));
+        using var args = JsonDocument.Parse(arguments);
+        var result = await handler!.ExecuteAsync(args.RootElement, CancellationToken.None);
+        Assert.NotEqual(true, result.IsError);
+        using var doc = JsonDocument.Parse(Assert.Single(result.Content).Text);
+        return doc.RootElement.Clone();
+    }
+
     /// <summary>What the hook prints: the production entry, with the payload Claude Code sends on stdin.</summary>
     private static string RunHook()
     {
@@ -92,6 +109,47 @@ public sealed class StartupDeliveryWiringTests : IDisposable
         return doc.RootElement.TryGetProperty("hookSpecificOutput", out var h)
             ? h.GetProperty("additionalContext").GetString()
             : null;
+    }
+
+    // ---- the real path ----
+
+    [BgeModelFact]
+    public async Task The_hook_and_a_new_servers_session_start_deliver_each_memory_once()
+    {
+        BgeModel.Require(); // the composition builds its own embedder: a missing model must still fail under CI
+
+        // An installed store: one session_start (it migrates), then a pin and a hot memory stored over MCP.
+        using (var handles = ServerComposition.OpenLocalForCatalog(Db))
+        {
+            await Call(handles, "session_start", "{}");
+            await Call(handles, "memory_store", Json(w => { w.WriteString("content", Pin); w.WriteBoolean("pinned", true); }));
+            await Call(handles, "memory_store", Json(w => { w.WriteString("content", HotMemory); w.WriteString("tier", "hot"); }));
+        }
+        MsSqliteConnection.ClearAllPools();
+
+        // The hook delivers both, names a token and leaves a record for it in the data directory.
+        var hook = ContextOf(RunHook());
+        Assert.NotNull(hook);
+        Assert.Contains(Pin, hook);
+        Assert.Contains(HotMemory, hook);
+        var match = Regex.Match(hook!, "delivered: \"([0-9a-f]{32})\"");
+        Assert.True(match.Success, hook);
+        var token = match.Groups[1].Value;
+        Assert.True(File.Exists(Path.Combine(StartupDelivery.DirectoryFor(DataDir), token + ".json")));
+
+        // A new server process, as Claude Code starts one: session_start with the token leaves both out.
+        using (var handles = ServerComposition.OpenLocalForCatalog(Db))
+        {
+            var deduped = (await Call(handles, "session_start", Json(w => w.WriteString("delivered", token)))).GetProperty("context").GetString()!;
+            Assert.DoesNotContain(Pin, deduped);
+            Assert.DoesNotContain(HotMemory, deduped);
+            Assert.StartsWith("Already in your context from the SessionStart hook, so not repeated here: 1 pinned directive(s) and 1 hot-tier memory.", deduped);
+
+            // Without the token the same server returns both, as it does for every other host.
+            var full = (await Call(handles, "session_start", "{}")).GetProperty("context").GetString()!;
+            Assert.Contains(Pin, full);
+            Assert.Contains(HotMemory, full);
+        }
     }
 
     // ---- the storage mode, read from config.toml ----

@@ -85,6 +85,12 @@ public sealed class SessionLifecycle : ISessionLifecycle
 
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private SessionInitResult? _cached;
+
+    // What the context was built from, kept so WithoutDelivered can rebuild it without what the
+    // SessionStart hook already delivered (StartupDelivery). Set once, with _cached.
+    private IReadOnlyList<Entry> _contextPins = Array.Empty<Entry>();
+    private BuildContextResult _contextHot = new();
+    private string _contextSkills = string.Empty;
     private DateTimeOffset _sessionStartedAt = DateTimeOffset.MinValue;
 
     public SessionLifecycle(
@@ -170,6 +176,17 @@ public sealed class SessionLifecycle : ISessionLifecycle
 
     /// <inheritdoc />
     public bool IsInitialized => _cached is not null;
+
+    /// <inheritdoc />
+    public SessionInitResult WithoutDelivered(SessionInitResult result, IReadOnlySet<StartupDelivery.Item> delivered)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(delivered);
+        // Only this lifecycle's own context can be rebuilt from the parts kept above.
+        if (delivered.Count == 0 || _cached is null || result.Context != _cached.Context) return result;
+        var context = StartupDelivery.ContextWithout(delivered, _contextPins, _contextHot, _contextSkills);
+        return context is null ? result : result with { Context = context };
+    }
 
     /// <inheritdoc />
     public string SessionId => _sessionId;
@@ -416,6 +433,9 @@ public sealed class SessionLifecycle : ISessionLifecycle
 
         // Assemble context: pinned block FIRST, then base/hot context, then skills.
         // Join non-empty parts with "\n\n".
+        _contextPins = pinnedMemories.Concat(pinnedKnowledge).ToList();
+        _contextHot = ctxResult;
+        _contextSkills = skillsBlock;
         var parts = new[] { pinnedBlock, baseContext, skillsBlock }
             .Where(p => p.Length > 0);
         var context = string.Join("\n\n", parts);

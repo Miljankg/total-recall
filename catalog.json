@@ -799,7 +799,12 @@
       "description": "Initialize a session: sync host tool imports and assemble hot tier context",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "delivered": {
+            "type": "string",
+            "description": "The token the SessionStart hook\u0027s memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; everything else, upkeep included, is unchanged."
+          }
+        },
         "required": []
       },
       "_meta": {

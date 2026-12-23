@@ -310,7 +310,8 @@ public static class ServerComposition
         registry.Register(new KbResolveHandler(store));
 
         // ---- Session (4) ----
-        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, syncService, whatsNew, archivePass: archivePass, currentHost: currentHost));
+        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, syncService, whatsNew, archivePass: archivePass, currentHost: currentHost,
+            readDelivery: token => StartupDelivery.Read(Infrastructure.Config.ConfigLoader.GetDataDir(), token, DateTimeOffset.UtcNow)));
         registry.Register(new SessionEndHandler(sessionLifecycle, store, compactionLogWriter, syncService: syncService, hotMaxContentChars: hotMaxChars, configSnapshot: configSnapshot));
         registry.Register(new SessionContextHandler(store));
         registry.Register(new SessionRefreshHandler(sessionLifecycle));

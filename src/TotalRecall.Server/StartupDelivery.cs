@@ -137,4 +137,54 @@ public static partial class StartupDelivery
         catch { /* pruning is best-effort */ }
     }
 
+    /// <summary>
+    /// The context session_start returns, rebuilt without what the hook delivered: the pinned block
+    /// without delivered pins, the hot part without delivered entries, then the skills block, after a
+    /// one-line note naming how much was left out. <paramref name="hot"/> must be BuildContext's
+    /// result for this context. Returns null when nothing was delivered here, so the caller keeps
+    /// its context unchanged.
+    /// </summary>
+    public static string? ContextWithout(
+        IReadOnlySet<Item> delivered,
+        IReadOnlyList<Core.Entry> pins,
+        BuildContextResult hot,
+        string skillsBlock)
+    {
+        var keptPins = new List<Core.Entry>();
+        var droppedPins = 0;
+        foreach (var p in pins)
+        {
+            if (delivered.Contains(new Item(p.Id, Sha(PinLine(p.Content))))) droppedPins++;
+            else keptPins.Add(p);
+        }
+        var keptHot = new List<(string Id, string Text)>();
+        var droppedHot = 0;
+        foreach (var (id, text) in hot.Rendered)
+        {
+            if (delivered.Contains(new Item(id, Sha(text)))) droppedHot++;
+            else keptHot.Add((id, text));
+        }
+        if (droppedPins + droppedHot == 0) return null;
+
+        var pinBlock = string.Empty;
+        if (keptPins.Count > 0)
+        {
+            var sb = new StringBuilder(Infrastructure.Memory.PinnedBlockRenderer.Header);
+            foreach (var p in keptPins) sb.Append('\n').Append(PinLine(p.Content));
+            pinBlock = sb.ToString();
+        }
+
+        var hotText = string.Join("\n", keptHot.ConvertAll(h => h.Text));
+        if (hot.CompactFooterShown)
+        {
+            var keptIds = new HashSet<string>(keptHot.ConvertAll(h => h.Id));
+            var compact = hot.CompactIds.Where(keptIds.Contains).ToList();
+            hotText += SessionLifecycle.BuildCompactFooter(compact);
+        }
+
+        var note = $"Already in your context from the SessionStart hook, so not repeated here: "
+            + $"{droppedPins} pinned directive(s) and {droppedHot} hot-tier memor{(droppedHot == 1 ? "y" : "ies")}.";
+        var parts = new[] { note, pinBlock, hotText, skillsBlock };
+        return string.Join("\n\n", Array.FindAll(parts, p => p.Length > 0));
+    }
 }
