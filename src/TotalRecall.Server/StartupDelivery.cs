@@ -11,6 +11,9 @@
 // expired, malformed or missing tokens change nothing. So the worst case is today's duplicate,
 // never a lost memory.
 //
+// The record also holds the project the hook resolved from its payload's cwd, so session_start can
+// scope pins the same way the hook did instead of by its own working directory.
+//
 // The token is the only thing read from the model: it must be exactly 32 lowercase hex characters,
 // so it can never name a path outside the directory.
 
@@ -35,6 +38,9 @@ public static partial class StartupDelivery
     /// <summary>One delivered entry: its id and the SHA-256 (hex) of the exact text that was sent.</summary>
     public readonly record struct Item(string Id, string Sha);
 
+    /// <summary>A record: the delivered items and the project the hook scoped pins by (null: none detected).</summary>
+    public sealed record Delivery(IReadOnlySet<Item> Items, string? Project);
+
     [GeneratedRegex("^[0-9a-f]{32}$")]
     private static partial Regex TokenPattern();
 
@@ -51,7 +57,7 @@ public static partial class StartupDelivery
     public static string DirectoryFor(string dataDir) => Path.Combine(dataDir, DirectoryName);
 
     /// <summary>Write the record for <paramref name="token"/> atomically, and prune expired records. Throws on failure.</summary>
-    public static void Write(string dataDir, string token, IReadOnlyCollection<Item> items, DateTimeOffset now)
+    public static void Write(string dataDir, string token, IReadOnlyCollection<Item> items, string? project, DateTimeOffset now)
     {
         if (!IsToken(token)) throw new ArgumentException("not a delivery token", nameof(token));
         var dir = DirectoryFor(dataDir);
@@ -64,6 +70,8 @@ public static partial class StartupDelivery
             w.WriteStartObject();
             w.WriteNumber("v", 1);
             w.WriteNumber("createdAtMs", now.ToUnixTimeMilliseconds());
+            if (project is null) w.WriteNull("project");
+            else w.WriteString("project", project);
             w.WriteStartArray("items");
             foreach (var item in items)
             {
@@ -82,15 +90,19 @@ public static partial class StartupDelivery
     }
 
     /// <summary>
-    /// The delivered items for <paramref name="token"/>, or null when the token is malformed or unknown,
+    /// The record for <paramref name="token"/>, or null when the token is malformed or unknown,
     /// the record is older than <see cref="MaxAge"/>, or it cannot be read. Never throws.
     /// </summary>
-    public static IReadOnlySet<Item>? Read(string dataDir, string? token, DateTimeOffset now)
+    public static Delivery? Read(string dataDir, string? token, DateTimeOffset now)
     {
         if (!IsToken(token)) return null;
+        return ReadFile(Path.Combine(DirectoryFor(dataDir), token + ".json"), now);
+    }
+
+    private static Delivery? ReadFile(string path, DateTimeOffset now)
+    {
         try
         {
-            var path = Path.Combine(DirectoryFor(dataDir), token + ".json");
             if (!File.Exists(path)) return null;
             using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
             var root = doc.RootElement;
@@ -101,6 +113,12 @@ public static partial class StartupDelivery
                 return null;
             var age = now - DateTimeOffset.FromUnixTimeMilliseconds(created.GetInt64());
             if (age > MaxAge || age < -TimeSpan.FromMinutes(5)) return null;
+            string? project = null;
+            if (root.TryGetProperty("project", out var p))
+            {
+                if (p.ValueKind == JsonValueKind.String) project = p.GetString();
+                else if (p.ValueKind != JsonValueKind.Null) return null;
+            }
             var set = new HashSet<Item>();
             foreach (var it in items.EnumerateArray())
             {
@@ -109,7 +127,7 @@ public static partial class StartupDelivery
                     && it.TryGetProperty("sha", out var sha) && sha.ValueKind == JsonValueKind.String)
                     set.Add(new Item(id.GetString()!, sha.GetString()!));
             }
-            return set;
+            return new Delivery(set, project);
         }
         catch
         {
