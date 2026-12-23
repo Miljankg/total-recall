@@ -41,11 +41,12 @@ public interface ISessionLifecycle
     bool IsInitialized { get; }
 
     /// <summary>
-    /// <paramref name="result"/> (this lifecycle's own result) with its context rebuilt to leave out
-    /// what the SessionStart hook already delivered (<see cref="StartupDelivery"/>). Upkeep, counts
-    /// and every other field are unchanged. The default changes nothing.
+    /// <paramref name="result"/> (this lifecycle's own result) with its context rebuilt from the store
+    /// as it is now, scoped by the hook's project, leaving out what the SessionStart hook already
+    /// delivered (<see cref="StartupDelivery"/>). Upkeep, counts and every other field are unchanged.
+    /// The default changes nothing.
     /// </summary>
-    SessionInitResult WithoutDelivered(SessionInitResult result, IReadOnlySet<StartupDelivery.Item> delivered) => result;
+    SessionInitResult WithoutDelivered(SessionInitResult result, StartupDelivery.Delivery delivery) => result;
 
     /// <summary>
     /// Stable session identifier generated at construction. Exposed so

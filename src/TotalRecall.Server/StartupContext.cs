@@ -46,11 +46,15 @@ public static class StartupContext
         ? Preamble
         : Preamble + $" When you call it, pass the argument delivered: \"{token}\" so it does not repeat this block.";
 
-    /// <summary>Sent in place of the block when the pinned directives alone do not fit under the cap.</summary>
-    public static string PinsTooLargeNotice(int pinnedCount, int pinnedChars) =>
+    /// <summary>
+    /// Sent in place of the block when the pinned directives alone do not fit under the cap. With a token,
+    /// session_start scopes the pins by the project in the hook's record, so it returns the ones meant here.
+    /// </summary>
+    public static string PinsTooLargeNotice(int pinnedCount, int pinnedChars, string? token = null) =>
         $"total-recall: {pinnedCount} pinned directive(s) ({pinnedChars:N0} characters) are too large for the "
-        + "SessionStart hook to load. Call session_start before your first reply: it returns them, and pinned "
-        + "directives must always be followed.";
+        + "SessionStart hook to load. Call session_start before your first reply"
+        + (token is null ? "" : $", with the argument delivered: \"{token}\"")
+        + ": it returns them, and pinned directives must always be followed.";
 
     /// <summary>Under Claude Code's 10,000-character hook limit, with room for the JSON envelope.</summary>
     public const int DefaultMaxChars = 9_000;
@@ -83,7 +87,7 @@ public static class StartupContext
 
         if (pinnedBlock.Length > 0 && preamble.Length + 2 + pinnedBlock.Length > maxChars)
         {
-            var notice = PinsTooLargeNotice(pinnedCount, pinnedBlock.Length);
+            var notice = PinsTooLargeNotice(pinnedCount, pinnedBlock.Length, token);
             return new Result(notice.Length <= maxChars ? notice : string.Empty, pinnedCount, 0,
                 HotTruncated: hotEntries.Count > 0, PinsTooLarge: true);
         }

@@ -145,6 +145,12 @@ public sealed class StartupDeliveryWiringTests : IDisposable
             Assert.DoesNotContain(HotMemory, deduped);
             Assert.StartsWith("Already in your context from the SessionStart hook, so not repeated here: 1 pinned directive(s) and 1 hot-tier memory.", deduped);
 
+            // The token works once: the same token again returns both, and its record is gone.
+            var again = (await Call(handles, "session_start", Json(w => w.WriteString("delivered", token)))).GetProperty("context").GetString()!;
+            Assert.Contains(Pin, again);
+            Assert.Contains(HotMemory, again);
+            Assert.False(File.Exists(Path.Combine(StartupDelivery.DirectoryFor(DataDir), token + ".json")));
+
             // Without the token the same server returns both, as it does for every other host.
             var full = (await Call(handles, "session_start", "{}")).GetProperty("context").GetString()!;
             Assert.Contains(Pin, full);
@@ -171,9 +177,9 @@ public sealed class StartupDeliveryWiringTests : IDisposable
         var cli = program.IndexOf("TotalRecall.Cli.CliApp.RunAsync(args)", StringComparison.Ordinal);
         Assert.True(dispatch >= 0 && call > dispatch && cli > call, "Program.cs must dispatch startup-context to StartupContextCommand.Run before the CLI");
 
-        // The server's session_start reads delivery records from the data directory the hook writes them to.
+        // The server's session_start takes delivery records (single use) from the data directory the hook writes them to.
         var composition = File.ReadAllText(Path.Combine(root.FullName, "src", "TotalRecall.Server", "ServerComposition.cs"));
-        Assert.Contains("readDelivery: token => StartupDelivery.Read(Infrastructure.Config.ConfigLoader.GetDataDir(), token, DateTimeOffset.UtcNow)", composition);
+        Assert.Contains("readDelivery: token => StartupDelivery.Take(Infrastructure.Config.ConfigLoader.GetDataDir(), token, DateTimeOffset.UtcNow)", composition);
     }
 
     // ---- the storage mode, read from config.toml ----
