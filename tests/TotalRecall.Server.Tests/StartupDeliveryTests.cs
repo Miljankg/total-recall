@@ -110,8 +110,9 @@ public sealed class StartupDeliveryTests : IDisposable
         usageIndexer: null, storageMode: "sqlite", tokenBudget: 4000, maxEntries: 50,
         projectScoping: true, projectResolver: new ProjectResolver());
 
-    private static ListEntriesOpts? ScopeHere() =>
-        PinnedScope.OptsFor(new ProjectResolver().Resolve(Environment.CurrentDirectory), enabled: true);
+    private static string? Here() => new ProjectResolver().Resolve(Environment.CurrentDirectory);
+
+    private static ListEntriesOpts? ScopeHere() => PinnedScope.OptsFor(Here(), enabled: true);
 
     /// <summary>A migrated in-memory store that has been through one session_start, as an installed one has.</summary>
     private static async Task<(Microsoft.Data.Sqlite.SqliteConnection, SqliteStore)> InstalledStore()
@@ -145,7 +146,7 @@ public sealed class StartupDeliveryTests : IDisposable
             var hook = StartupContext.Render(store, ScopeHere(), tokenBudget: 4000, token: StartupDelivery.NewToken());
             var lifecycle = NewLifecycle(store);
             var full = await lifecycle.EnsureInitializedAsync();
-            var deduped = lifecycle.WithoutDelivered(full, hook.Delivered.ToHashSet());
+            var deduped = lifecycle.WithoutDelivered(full, new StartupDelivery.Delivery(hook.Delivered.ToHashSet(), Here()));
 
             foreach (var marker in new[] { "PIN-ALPHA", "HOT-BETA", "HOT-GAMMA" })
             {
@@ -177,7 +178,7 @@ public sealed class StartupDeliveryTests : IDisposable
             var hook = StartupContext.Render(store, ScopeHere(), tokenBudget: 4000, maxChars: 2_500, token: StartupDelivery.NewToken());
             var lifecycle = NewLifecycle(store);
             var full = await lifecycle.EnsureInitializedAsync();
-            var deduped = lifecycle.WithoutDelivered(full, hook.Delivered.ToHashSet());
+            var deduped = lifecycle.WithoutDelivered(full, new StartupDelivery.Delivery(hook.Delivered.ToHashSet(), Here()));
 
             Assert.True(hook.HotTruncated);
             Assert.True(hook.HotInjected > 0);
@@ -202,7 +203,7 @@ public sealed class StartupDeliveryTests : IDisposable
             store.Update(Tier.Hot, ContentType.Memory, "h1", new UpdateEntryOpts { Content = "HOT-BETA: staging is heron-stg-8." });
             var lifecycle = NewLifecycle(store);
             var full = await lifecycle.EnsureInitializedAsync();
-            var deduped = lifecycle.WithoutDelivered(full, hook.Delivered.ToHashSet());
+            var deduped = lifecycle.WithoutDelivered(full, new StartupDelivery.Delivery(hook.Delivered.ToHashSet(), Here()));
 
             Assert.Contains("heron-stg-8", deduped.Context);
             Assert.Equal(full.Context, deduped.Context);
@@ -230,10 +231,10 @@ public sealed class StartupDeliveryTests : IDisposable
 
             var token = StartupDelivery.NewToken();
             var hook = StartupContext.Render(store, ScopeHere(), tokenBudget: 4000, token: token);
-            StartupDelivery.Write(_dataDir, token, hook.Delivered, Now);
+            StartupDelivery.Write(_dataDir, token, hook.Delivered, Here(), Now);
 
             var handler = new SessionStartHandler(NewLifecycle(store),
-                readDelivery: t => StartupDelivery.Read(_dataDir, t, Now));
+                readDelivery: t => StartupDelivery.Take(_dataDir, t, Now));
 
             var withToken = await CallSessionStart(handler, $"{{\"delivered\":\"{token}\"}}");
             Assert.DoesNotContain("PIN-ALPHA", withToken);
@@ -258,11 +259,88 @@ public sealed class StartupDeliveryTests : IDisposable
             Pin(store, "p1", "PIN-ALPHA: always use pnpm.");
             var token = StartupDelivery.NewToken();
             var hook = StartupContext.Render(store, ScopeHere(), tokenBudget: 4000, token: token);
-            StartupDelivery.Write(_dataDir, token, hook.Delivered, Now);
+            StartupDelivery.Write(_dataDir, token, hook.Delivered, Here(), Now);
 
             var context = await CallSessionStart(new SessionStartHandler(NewLifecycle(store)), $"{{\"delivered\":\"{token}\"}}");
 
             Assert.Contains("PIN-ALPHA", context);
+        }
+    }
+
+    [Fact]
+    public async Task The_token_works_once()
+    {
+        var (conn, store) = await InstalledStore();
+        using (conn)
+        {
+            Pin(store, "p1", "PIN-ALPHA: always use pnpm.");
+            var token = StartupDelivery.NewToken();
+            var hook = StartupContext.Render(store, ScopeHere(), tokenBudget: 4000, token: token);
+            StartupDelivery.Write(_dataDir, token, hook.Delivered, Here(), Now);
+            var handler = new SessionStartHandler(NewLifecycle(store),
+                readDelivery: t => StartupDelivery.Take(_dataDir, t, Now));
+            var args = $"{{\"delivered\":\"{token}\"}}";
+
+            Assert.DoesNotContain("PIN-ALPHA", await CallSessionStart(handler, args));
+            // Again, say after a compaction kept the token but not the block: everything comes back.
+            Assert.Contains("PIN-ALPHA", await CallSessionStart(handler, args));
+            Assert.Empty(Directory.GetFiles(StartupDelivery.DirectoryFor(_dataDir)));
+        }
+    }
+
+    // ---- the store changed after the first session_start (a /clear or compaction, same server) ----
+
+    [Fact]
+    public async Task Edited_unpinned_and_deleted_entries_do_not_come_back_in_their_old_form()
+    {
+        var (conn, store) = await InstalledStore();
+        using (conn)
+        {
+            Pin(store, "p1", "PIN-OLD: the team deploys on Fridays.");
+            Pin(store, "p2", "PIN-TABS: indent with tabs.");
+            Hot(store, "h1", "HOT-KEEP: staging is heron-stg-7.");
+            Hot(store, "h2", "HOT-GONE: deploys go out on Mondays.");
+            var lifecycle = NewLifecycle(store);
+            var full = await lifecycle.EnsureInitializedAsync(); // cached for this process
+
+            store.Update(Tier.Hot, ContentType.Memory, "p1", new UpdateEntryOpts { Content = "PIN-NEW: the team never deploys on Fridays." });
+            store.SetSticky(ContentType.Memory, "p2", false);
+            store.Delete(Tier.Hot, ContentType.Memory, "h2");
+            var hook = StartupContext.Render(store, ScopeHere(), tokenBudget: 4000, token: StartupDelivery.NewToken());
+
+            Assert.Contains("PIN-OLD", full.Context);
+            var deduped = lifecycle.WithoutDelivered(full, new StartupDelivery.Delivery(hook.Delivered.ToHashSet(), Here()));
+            foreach (var gone in new[] { "PIN-OLD", "PIN-NEW", "PIN-TABS", "HOT-KEEP", "HOT-GONE" })
+                Assert.DoesNotContain(gone, deduped.Context);
+
+            // Nothing delivered (say the hook block was cut short): the current entries come back, as they are now.
+            var none = lifecycle.WithoutDelivered(full, new StartupDelivery.Delivery(new HashSet<StartupDelivery.Item>(), Here()));
+            // The pinned block holds the new text alone; the unpinned entry is in the hot part after it.
+            Assert.Contains(PinnedBlockRenderer.Header + "\n- PIN-NEW: the team never deploys on Fridays.\n\n", none.Context);
+            Assert.DoesNotContain("PIN-OLD", none.Context);
+            Assert.True(none.Context.IndexOf("PIN-TABS", StringComparison.Ordinal) > none.Context.IndexOf("PIN-NEW", StringComparison.Ordinal));
+            Assert.DoesNotContain("HOT-GONE", none.Context);
+            Assert.DoesNotContain("Already in your context", none.Context);
+        }
+    }
+
+    [Fact]
+    public async Task Pins_are_scoped_by_the_project_in_the_record()
+    {
+        var (conn, store) = await InstalledStore();
+        using (conn)
+        {
+            // Pinned for a project other than the one this process runs in, as when the server's working
+            // directory differs from the session's.
+            store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts("PIN-ELSEWHERE: run make lint first.", Project: "other-project", Id: "p1"));
+            store.SetSticky(ContentType.Memory, "p1", true);
+            var lifecycle = NewLifecycle(store);
+            var full = await lifecycle.EnsureInitializedAsync();
+            Assert.DoesNotContain("PIN-ELSEWHERE", full.Context);
+
+            var scoped = lifecycle.WithoutDelivered(full, new StartupDelivery.Delivery(new HashSet<StartupDelivery.Item>(), "other-project"));
+
+            Assert.Contains("PIN-ELSEWHERE", scoped.Context);
         }
     }
 
@@ -382,7 +460,7 @@ public sealed class StartupDeliveryTests : IDisposable
             PinKnowledge(store, "k2", "KB-TWO: errors are RFC 9457 problem details.");
             var lifecycle = NewLifecycle(store);
             var full = await lifecycle.EnsureInitializedAsync();
-            var deduped = lifecycle.WithoutDelivered(full, hook.Delivered.ToHashSet());
+            var deduped = lifecycle.WithoutDelivered(full, new StartupDelivery.Delivery(hook.Delivered.ToHashSet(), Here()));
 
             Assert.DoesNotContain("PIN-ALPHA", deduped.Context);
             Assert.DoesNotContain("KB-ONE", deduped.Context);
@@ -411,8 +489,9 @@ public sealed class StartupDeliveryTests : IDisposable
         Assert.EndsWith("HOT-GAMMA: deploys go out on Mondays.\n\n" + skills, context);
         Assert.DoesNotContain("HOT-BETA", context);
         Assert.Contains("0 pinned directive(s) and 1 hot-tier memory.", context);
-        // Nothing delivered here: the caller keeps its own context, skills included.
-        Assert.Null(StartupDelivery.ContextWithout(new HashSet<StartupDelivery.Item>(), Array.Empty<Entry>(), hot, skills));
+        // Nothing delivered here: everything comes back, with no note, skills last.
+        var all = StartupDelivery.ContextWithout(new HashSet<StartupDelivery.Item>(), Array.Empty<Entry>(), hot, skills);
+        Assert.Equal("HOT-BETA: staging is heron-stg-7.\nHOT-GAMMA: deploys go out on Mondays.\n\n" + skills, all);
     }
 
     [Fact]

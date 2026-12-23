@@ -11,6 +11,11 @@
 // expired, malformed or missing tokens change nothing. So the worst case is today's duplicate,
 // never a lost memory.
 //
+// session_start rebuilds its context from the store as it is now, not from what it cached at its
+// first call, so an entry edited, unpinned or deleted since then does not come back in its old form.
+// A token works once (Take): a second session_start with it, after a compaction that kept the token
+// but not the block, gets everything again.
+//
 // The record also holds the project the hook resolved from its payload's cwd, so session_start can
 // scope pins the same way the hook did instead of by its own working directory.
 //
@@ -99,6 +104,33 @@ public static partial class StartupDelivery
         return ReadFile(Path.Combine(DirectoryFor(dataDir), token + ".json"), now);
     }
 
+    /// <summary>
+    /// <see cref="Read"/>, and the record is gone afterwards, so a token works once. The file is first
+    /// moved to a name of its own, so two calls with the same token cannot both get it. Never throws.
+    /// </summary>
+    public static Delivery? Take(string dataDir, string? token, DateTimeOffset now)
+    {
+        if (!IsToken(token)) return null;
+        var path = Path.Combine(DirectoryFor(dataDir), token + ".json");
+        var claimed = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.Move(path, claimed);
+        }
+        catch
+        {
+            return null; // unknown, or already taken
+        }
+        try
+        {
+            return ReadFile(claimed, now);
+        }
+        finally
+        {
+            try { File.Delete(claimed); } catch { /* Prune removes it after MaxAge */ }
+        }
+    }
+
     private static Delivery? ReadFile(string path, DateTimeOffset now)
     {
         try
@@ -158,11 +190,10 @@ public static partial class StartupDelivery
     /// <summary>
     /// The context session_start returns, rebuilt without what the hook delivered: the pinned block
     /// without delivered pins, the hot part without delivered entries, then the skills block, after a
-    /// one-line note naming how much was left out. <paramref name="hot"/> must be BuildContext's
-    /// result for this context. Returns null when nothing was delivered here, so the caller keeps
-    /// its context unchanged.
+    /// one-line note naming how much was left out (no note when nothing was). <paramref name="hot"/>
+    /// must be BuildContext's result for the hot entries in <paramref name="pins"/>' store.
     /// </summary>
-    public static string? ContextWithout(
+    public static string ContextWithout(
         IReadOnlySet<Item> delivered,
         IReadOnlyList<Core.Entry> pins,
         BuildContextResult hot,
@@ -182,7 +213,6 @@ public static partial class StartupDelivery
             if (delivered.Contains(new Item(id, Sha(text)))) droppedHot++;
             else keptHot.Add((id, text));
         }
-        if (droppedPins + droppedHot == 0) return null;
 
         var pinBlock = string.Empty;
         if (keptPins.Count > 0)
@@ -200,8 +230,10 @@ public static partial class StartupDelivery
             hotText += SessionLifecycle.BuildCompactFooter(compact);
         }
 
-        var note = $"Already in your context from the SessionStart hook, so not repeated here: "
-            + $"{droppedPins} pinned directive(s) and {droppedHot} hot-tier memor{(droppedHot == 1 ? "y" : "ies")}.";
+        var note = droppedPins + droppedHot == 0
+            ? string.Empty
+            : $"Already in your context from the SessionStart hook, so not repeated here: "
+                + $"{droppedPins} pinned directive(s) and {droppedHot} hot-tier memor{(droppedHot == 1 ? "y" : "ies")}.";
         var parts = new[] { note, pinBlock, hotText, skillsBlock };
         return string.Join("\n\n", Array.FindAll(parts, p => p.Length > 0));
     }

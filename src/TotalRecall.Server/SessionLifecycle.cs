@@ -86,10 +86,8 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private SessionInitResult? _cached;
 
-    // What the context was built from, kept so WithoutDelivered can rebuild it without what the
-    // SessionStart hook already delivered (StartupDelivery). Set once, with _cached.
-    private IReadOnlyList<Entry> _contextPins = Array.Empty<Entry>();
-    private BuildContextResult _contextHot = new();
+    // The skills block of the cached context, kept so WithoutDelivered can rebuild the context
+    // (StartupDelivery). Set once, with _cached.
     private string _contextSkills = string.Empty;
     private DateTimeOffset _sessionStartedAt = DateTimeOffset.MinValue;
 
@@ -178,14 +176,32 @@ public sealed class SessionLifecycle : ISessionLifecycle
     public bool IsInitialized => _cached is not null;
 
     /// <inheritdoc />
-    public SessionInitResult WithoutDelivered(SessionInitResult result, IReadOnlySet<StartupDelivery.Item> delivered)
+    public SessionInitResult WithoutDelivered(SessionInitResult result, StartupDelivery.Delivery delivery)
     {
         ArgumentNullException.ThrowIfNull(result);
-        ArgumentNullException.ThrowIfNull(delivered);
-        // Only this lifecycle's own context can be rebuilt from the parts kept above.
-        if (delivered.Count == 0 || _cached is null || result.Context != _cached.Context) return result;
-        var context = StartupDelivery.ContextWithout(delivered, _contextPins, _contextHot, _contextSkills);
-        return context is null ? result : result with { Context = context };
+        ArgumentNullException.ThrowIfNull(delivery);
+        // Only this lifecycle's own result is rebuilt.
+        if (_cached is null || result.Context != _cached.Context) return result;
+
+        // The pins and the hot tier as they are now, read the way RunInit reads them (steps 3, 3a and
+        // 5) but without its upkeep: the hook rendered the current store, and the cache may be older
+        // (a /clear or compaction while this server kept running). Pins are scoped by the project the
+        // hook resolved, so both sides scope alike.
+        var stickyOpts = (PinnedScope.OptsFor(delivery.Project, _projectScoping)
+            ?? new ListEntriesOpts()) with { StickyOnly = true };
+        var pinnedMemories = _store.List(Tier.Hot, ContentType.Memory, stickyOpts);
+        var pinnedKnowledge = _store.List(Tier.Hot, ContentType.Knowledge, stickyOpts);
+        var (pinnedBlock, _) = PinnedBlockRenderer.Render(pinnedMemories, pinnedKnowledge);
+        var pinnedTokens = pinnedBlock.Length > 0 ? HeuristicEstimateTokens(pinnedBlock) : 0;
+        var hotEntries = _store.List(Tier.Hot, ContentType.Memory, new ListEntriesOpts { ExcludeSticky = true });
+        var hot = BuildContext(hotEntries, new BuildContextOptions
+        {
+            TokenBudget = Math.Max(0, _tokenBudget - pinnedTokens),
+        });
+
+        var context = StartupDelivery.ContextWithout(
+            delivery.Items, pinnedMemories.Concat(pinnedKnowledge).ToList(), hot, _contextSkills);
+        return result with { Context = context };
     }
 
     /// <inheritdoc />
@@ -433,8 +449,6 @@ public sealed class SessionLifecycle : ISessionLifecycle
 
         // Assemble context: pinned block FIRST, then base/hot context, then skills.
         // Join non-empty parts with "\n\n".
-        _contextPins = pinnedMemories.Concat(pinnedKnowledge).ToList();
-        _contextHot = ctxResult;
         _contextSkills = skillsBlock;
         var parts = new[] { pinnedBlock, baseContext, skillsBlock }
             .Where(p => p.Length > 0);
