@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.13.3](https://github.com/strvmarv/total-recall/compare/v4.13.2...v4.13.3) (2026-12-23)
+
+
+### Fixed
+
+* **memory:** move idle warm memories to cold, and keep vectors on tier moves ([#266](https://github.com/strvmarv/total-recall/issues/266)) ([a450f08](https://github.com/strvmarv/total-recall/commit/a450f082550c005eab6a7dfbb9aec7202700d11c))
+
+## [4.13.2](https://github.com/strvmarv/total-recall/compare/v4.13.1...v4.13.2) (2026-12-23)
+
+
+### Fixed
+
+* **scope:** find ingested and imported content by default, and honour ingest scope ([#264](https://github.com/strvmarv/total-recall/issues/264)) ([ac82525](https://github.com/strvmarv/total-recall/commit/ac82525c2a2394d70ecc47a1e20d75d4bee93159))
+
+## [4.13.1](https://github.com/strvmarv/total-recall/compare/v4.13.0...v4.13.1) (2026-12-23)
+
+
+### Fixed
+
+* **kiro:** run session_end and memory_feedback from the Stop hook, drop slash commands ([#260](https://github.com/strvmarv/total-recall/issues/260)) ([d779553](https://github.com/strvmarv/total-recall/commit/d7795531c1d70c4e2326e5ebea339a7f10f15f2e))
+
 ## [4.13.0](https://github.com/strvmarv/total-recall/compare/v4.12.0...v4.13.0) (2026-12-18)
 
 The Claude Code panel shows the tokens used again, as three rows under the memory counts.
