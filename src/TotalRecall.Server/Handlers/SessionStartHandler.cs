@@ -18,7 +18,7 @@ namespace TotalRecall.Server.Handlers;
 public sealed class SessionStartHandler : IToolHandler
 {
     private static readonly JsonElement _inputSchema = JsonDocument.Parse("""
-        {"type":"object","properties":{"delivered":{"type":"string","description":"The token the SessionStart hook's memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; everything else, upkeep included, is unchanged."}},"required":[]}
+        {"type":"object","properties":{"delivered":{"type":"string","description":"The token the SessionStart hook's memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; the context is rebuilt from the store as it is now, and everything else, upkeep included, is unchanged. A token works once."}},"required":[]}
         """).RootElement.Clone();
 
     private readonly ISessionLifecycle _sessionLifecycle;
