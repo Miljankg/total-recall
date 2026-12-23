@@ -151,8 +151,9 @@ public static class StartupContextCommand
             {
                 try
                 {
-                    if (rendered.Delivered.Count > 0)
-                        StartupDelivery.Write(dataDir!, token, rendered.Delivered, DateTimeOffset.UtcNow);
+                    // The pins-too-large notice names the token too: its record carries the project.
+                    if (rendered.Delivered.Count > 0 || rendered.PinsTooLarge)
+                        StartupDelivery.Write(dataDir!, token, rendered.Delivered, project, DateTimeOffset.UtcNow);
                 }
                 catch
                 {
