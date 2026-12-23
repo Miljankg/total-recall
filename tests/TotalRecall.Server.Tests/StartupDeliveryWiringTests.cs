@@ -145,6 +145,12 @@ public sealed class StartupDeliveryWiringTests : IDisposable
             Assert.DoesNotContain(HotMemory, deduped);
             Assert.StartsWith("Already in your context from the SessionStart hook, so not repeated here: 1 pinned directive(s) and 1 hot-tier memory.", deduped);
 
+            // The token works once: the same token again returns both, and its record is gone.
+            var again = (await Call(handles, "session_start", Json(w => w.WriteString("delivered", token)))).GetProperty("context").GetString()!;
+            Assert.Contains(Pin, again);
+            Assert.Contains(HotMemory, again);
+            Assert.False(File.Exists(Path.Combine(StartupDelivery.DirectoryFor(DataDir), token + ".json")));
+
             // Without the token the same server returns both, as it does for every other host.
             var full = (await Call(handles, "session_start", "{}")).GetProperty("context").GetString()!;
             Assert.Contains(Pin, full);

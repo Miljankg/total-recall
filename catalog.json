@@ -802,7 +802,7 @@
         "properties": {
           "delivered": {
             "type": "string",
-            "description": "The token the SessionStart hook\u0027s memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; everything else, upkeep included, is unchanged."
+            "description": "The token the SessionStart hook\u0027s memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; the context is rebuilt from the store as it is now, and everything else, upkeep included, is unchanged. A token works once."
           }
         },
         "required": []

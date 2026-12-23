@@ -18,7 +18,7 @@ namespace TotalRecall.Server.Handlers;
 public sealed class SessionStartHandler : IToolHandler
 {
     private static readonly JsonElement _inputSchema = JsonDocument.Parse("""
-        {"type":"object","properties":{"delivered":{"type":"string","description":"The token the SessionStart hook's memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; everything else, upkeep included, is unchanged."}},"required":[]}
+        {"type":"object","properties":{"delivered":{"type":"string","description":"The token the SessionStart hook's memory block gives, when it gives one. Memories that block already delivered are left out of the returned context; the context is rebuilt from the store as it is now, and everything else, upkeep included, is unchanged. A token works once."}},"required":[]}
         """).RootElement.Clone();
 
     private readonly ISessionLifecycle _sessionLifecycle;
@@ -28,7 +28,7 @@ public sealed class SessionStartHandler : IToolHandler
     private readonly TimeProvider _time;
     private readonly IArchivePass? _archivePass;
     private readonly CurrentHost? _currentHost;
-    private readonly Func<string, IReadOnlySet<StartupDelivery.Item>?>? _readDelivery;
+    private readonly Func<string, StartupDelivery.Delivery?>? _readDelivery;
 
     /// <summary>A call that took longer than this gets no notice: the model's
     /// own tool timeout is near, and a notice that is not shown must not be recorded.</summary>
@@ -42,7 +42,7 @@ public sealed class SessionStartHandler : IToolHandler
         TimeProvider? timeProvider = null,
         IArchivePass? archivePass = null,
         CurrentHost? currentHost = null,
-        Func<string, IReadOnlySet<StartupDelivery.Item>?>? readDelivery = null)
+        Func<string, StartupDelivery.Delivery?>? readDelivery = null)
     {
         _sessionLifecycle = sessionLifecycle
             ?? throw new ArgumentNullException(nameof(sessionLifecycle));
