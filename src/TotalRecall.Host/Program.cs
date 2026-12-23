@@ -97,6 +97,15 @@ internal static class Program
             return 0;
         }
 
+        if (args[0] == TotalRecall.Server.StartupContextCommand.Name)
+        {
+            // SessionStart hook backend (hooks/session-context/run.sh). Same UTF-8
+            // reasoning as the CLI dispatch below: pinned content can be non-ASCII.
+            Console.InputEncoding = Encoding.UTF8;
+            Console.OutputEncoding = Encoding.UTF8;
+            return TotalRecall.Server.StartupContextCommand.Run(args, Console.In, Console.Out);
+        }
+
         // Hook-emitted JSON envelopes (e.g. pinned-floor) can carry non-ASCII
         // pinned content (em dashes, arrows), and pinned-floor itself reads
         // the hook's stdin payload (session id, transcript path, cwd) via

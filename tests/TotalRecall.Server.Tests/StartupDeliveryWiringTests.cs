@@ -1,0 +1,133 @@
+// tests/TotalRecall.Server.Tests/StartupDeliveryWiringTests.cs
+//
+// The startup-context command's production entry (StartupContextCommand.Run), which reads config.toml
+// and the data directory from the environment, run as Program runs it.
+
+namespace TotalRecall.Server.Tests;
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using TotalRecall.Core;
+using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.WhatsNew;
+using TotalRecall.TestSupport.Transcripts;
+using Xunit;
+using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
+
+[Collection("process-environment-console")]
+public sealed class StartupDeliveryWiringTests : IDisposable
+{
+    private const string Pin = "PIN-ALPHA: every commit message starts with [LRK-42].";
+
+    private readonly Dictionary<string, string?> _saved = new();
+    private readonly ClaudeFixtureHome _home = new();
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "tr-delivery-wiring-" + Guid.NewGuid().ToString("N"));
+
+    public StartupDeliveryWiringTests()
+    {
+        Directory.CreateDirectory(DataDir);
+        var userHome = Path.Combine(_dir, "userhome");
+        Directory.CreateDirectory(userHome);
+        // Everything that locates a store or a host's files points into the temporary tree.
+        Set("TOTAL_RECALL_HOME", DataDir);
+        Set("TOTAL_RECALL_DB_PATH", null);
+        Set("TOTAL_RECALL_HOST", null);
+        Set(UpdateSettings.NoUpdateCheckEnvVar, "1");
+        Set("HOME", userHome);
+        Set("USERPROFILE", userHome);
+        Set("CLAUDE_CONFIG_DIR", _home.Root);
+        Set("PI_CODING_AGENT_DIR", Path.Combine(_dir, "pi-agent"));
+        Set("PI_CODING_AGENT_SESSION_DIR", Path.Combine(_dir, "pi-sessions"));
+        Set("XDG_CONFIG_HOME", Path.Combine(_dir, "xdg-config"));
+        Set("XDG_DATA_HOME", Path.Combine(_dir, "xdg-data"));
+        Set("HERMES_HOME", Path.Combine(_dir, "hermes"));
+    }
+
+    private string DataDir => Path.Combine(_dir, "data");
+    private string Db => Path.Combine(DataDir, "total-recall.db");
+
+    public void Dispose()
+    {
+        foreach (var (k, v) in _saved) Environment.SetEnvironmentVariable(k, v);
+        MsSqliteConnection.ClearAllPools();
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        _home.Dispose();
+    }
+
+    private void Set(string name, string? value)
+    {
+        if (!_saved.ContainsKey(name)) _saved[name] = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, value);
+    }
+
+    private static string Json(Action<Utf8JsonWriter> write)
+    {
+        using var buffer = new MemoryStream();
+        using (var w = new Utf8JsonWriter(buffer))
+        {
+            w.WriteStartObject();
+            write(w);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    /// <summary>What the hook prints: the production entry, with the payload Claude Code sends on stdin.</summary>
+    private static string RunHook()
+    {
+        var output = new StringWriter();
+        var payload = Json(w => w.WriteString("cwd", Environment.CurrentDirectory));
+        Assert.Equal(0, StartupContextCommand.Run(new[] { StartupContextCommand.Name, "--host", "claude-code" }, new StringReader(payload), output));
+        MsSqliteConnection.ClearAllPools();
+        return output.ToString().Trim();
+    }
+
+    private static string? ContextOf(string hookOutput)
+    {
+        using var doc = JsonDocument.Parse(hookOutput);
+        return doc.RootElement.TryGetProperty("hookSpecificOutput", out var h)
+            ? h.GetProperty("additionalContext").GetString()
+            : null;
+    }
+
+    // ---- the storage mode, read from config.toml ----
+
+    /// <summary>An installed database in the data directory (migrated, through one session_start) holding one pin.</summary>
+    private async Task InstalledDatabase()
+    {
+        var conn = SqliteConnection.Open(Db, pooling: false);
+        using (conn)
+        {
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            await StartupDeliveryTests.NewLifecycle(store).EnsureInitializedAsync();
+            store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts(Pin, Id: "p1"));
+            store.SetSticky(ContentType.Memory, "p1", true);
+        }
+        MsSqliteConnection.ClearAllPools();
+    }
+
+    [Theory]
+    [InlineData(null, true)]                                                                  // no config.toml: local
+    [InlineData("[storage]\nmode = \"local\"\n", true)]
+    [InlineData("[storage]\nmode = \"git\"\n", true)]
+    [InlineData("[storage]\nmode = \"cortex\"\n", true)]
+    [InlineData("[storage]\nmode = \"postgres\"\nconnection_string = \"Host=db.invalid\"\n", false)]
+    [InlineData("[storage]\nconnection_string = \"Host=db.invalid\"\n", false)]              // a connection string alone means postgres
+    public async Task The_hook_reads_the_storage_mode_from_config_toml(string? config, bool delivers)
+    {
+        await InstalledDatabase();
+        if (config is not null) File.WriteAllText(Path.Combine(DataDir, "config.toml"), config);
+
+        var output = RunHook();
+
+        if (delivers)
+            Assert.Contains(Pin, ContextOf(output));
+        else
+            Assert.Equal("{}", output);
+    }
+}

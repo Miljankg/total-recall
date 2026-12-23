@@ -818,6 +818,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
                 EntriesCompact = 0,
                 InjectedIds = Array.Empty<string>(),
                 CompactIds = Array.Empty<string>(),
+                Rendered = Array.Empty<(string, string)>(),
             };
 
         var maxTokens = options.TokenBudget;
@@ -836,6 +837,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         var entriesCompact = 0;
         var injectedIds = new List<string>();
         var compactIds = new List<string>();
+        var rendered = new List<(string Id, string Text)>();
 
         foreach (var e in sorted)
         {
@@ -863,6 +865,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
                     result.Append(truncatedLine);
                     estimatedTokens += (first ? 0 : 1) + lineEst;
                     injectedIds.Add(e.Id);
+                    rendered.Add((e.Id, truncatedLine));
                     entriesSummary++;
                     first = false;
                 }
@@ -942,11 +945,13 @@ public sealed class SessionLifecycle : ISessionLifecycle
             result.Append(entryText);
             estimatedTokens += needed;
             injectedIds.Add(e.Id);
+            rendered.Add((e.Id, entryText));
             if (detail.Value == DetailLevel.Full) entriesFull++;
             first = false;
         }
 
         // Compact footer (only if it fits in remaining budget)
+        var footerShown = false;
         if (compactIds.Count > 0)
         {
             var footer = BuildCompactFooter(compactIds);
@@ -955,6 +960,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
             {
                 result.Append(footer);
                 estimatedTokens += footerEst;
+                footerShown = true;
             }
         }
 
@@ -971,6 +977,8 @@ public sealed class SessionLifecycle : ISessionLifecycle
             EntriesCompact = entriesCompact,
             InjectedIds = injectedIds,
             CompactIds = compactIds,
+            Rendered = rendered,
+            CompactFooterShown = footerShown,
         };
     }
 
@@ -1727,6 +1735,15 @@ public sealed record BuildContextResult
     public int EntriesCompact { get; init; }
     public IReadOnlyList<string> InjectedIds { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> CompactIds { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// Each injected entry with the exact text it was rendered as, in order. <see cref="Context"/> is these
+    /// texts joined with a newline, then the compact footer when <see cref="CompactFooterShown"/>.
+    /// </summary>
+    public IReadOnlyList<(string Id, string Text)> Rendered { get; init; } = Array.Empty<(string, string)>();
+
+    /// <summary>Whether the compact-view footer (BuildCompactFooter of <see cref="CompactIds"/>) was appended.</summary>
+    public bool CompactFooterShown { get; init; }
 }
 
 // ---------- Phase 2 idea 1d: Structured Hint DTO ----------
