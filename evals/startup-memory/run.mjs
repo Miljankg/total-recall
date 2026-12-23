@@ -12,11 +12,17 @@
 //   node evals/startup-memory/run.mjs \
 //     --variant main=<plugin dir> --variant branch=<plugin dir> \
 //     --engine <path to total-recall engine> \
-//     --models claude-haiku-5-5,claude-sonnet-5-5 --n 10 --out <results dir>
+//     --models claude-haiku-5-5,claude-sonnet-5-5 --n 10 --out <results dir> [--claude <claude.exe or cli.js>]
 //
 // Both plugin dirs need a provisioned engine under binaries/<rid>/ (the MCP server and the hooks use
 // it); --engine is used only to seed the store. Runs happen in --scratch (default: <out>/../scratch),
 // which must be outside the home directory, with the user's settings and claude.ai connectors off.
+//
+// Every engine involved must honour TOTAL_RECALL_NO_IMPORT, which the eval sets so the store holds the
+// seed and nothing from this machine (the Claude Code, Copilot, Cursor, Cline, OpenCode and Hermes
+// importers read the user profile, and project-docs ingest reads the working directory). For a `main`
+// baseline, build main with that switch added. The seeded store is checked to hold only the seed, and
+// a run whose session_start reports an import is flagged (importedFromMachine) and counted.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -95,7 +101,7 @@ function lineOf(text, n) {
 }
 
 function parseArgs(argv) {
-  const opts = { variants: [], scenarios: Object.keys(SCENARIOS), models: ['claude-haiku-5-5'], n: 5, out: null, engine: null, budget: 0.5, scratch: null };
+  const opts = { variants: [], scenarios: Object.keys(SCENARIOS), models: ['claude-haiku-5-5'], n: 5, out: null, engine: null, budget: 0.5, scratch: null, claude: 'claude' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -109,6 +115,7 @@ function parseArgs(argv) {
     else if (a === '--engine') opts.engine = path.resolve(next());
     else if (a === '--budget') opts.budget = Number(next());
     else if (a === '--scratch') opts.scratch = path.resolve(next());
+    else if (a === '--claude') opts.claude = next();
     else throw new Error(`unknown argument ${a}`);
   }
   if (opts.variants.length === 0 || !opts.engine || !opts.out) {
@@ -132,35 +139,55 @@ function parseArgs(argv) {
  * the store pointed at `home` and nothing that could point it anywhere else. TOTAL_RECALL_DB_PATH
  * wins over TOTAL_RECALL_HOME, so an inherited one would put the eval's seed (a fake pinned
  * directive among it) into the developer's real store and share one store between all runs; the
- * cortex variables would send it to a remote.
+ * cortex variables would send it to a remote. TOTAL_RECALL_NO_IMPORT keeps the developer's own
+ * memories, docs and usage out of the eval store (and so out of the API and the saved runs).
  */
 export function childEnv(parentEnv, home) {
-  const env = { ...parentEnv, TOTAL_RECALL_HOME: home };
+  const env = { ...parentEnv, TOTAL_RECALL_HOME: home, TOTAL_RECALL_NO_IMPORT: '1', TOTAL_RECALL_NO_UPDATE_CHECK: '1' };
   for (const key of Object.keys(env)) {
     if (key === 'TOTAL_RECALL_DB_PATH' || key.startsWith('TOTAL_RECALL_CORTEX_')) delete env[key];
   }
   return env;
 }
 
-/** Run the engine's MCP server on `home` and call `calls` ([name, args] pairs) in order. */
-async function mcpCalls(engine, home, calls) {
-  const child = spawn(engine, ['serve'], { env: childEnv(process.env, home), stdio: ['pipe', 'pipe', 'ignore'] });
+/**
+ * Run the engine's MCP server on `home`, in the empty directory `cwd`, and call `calls` ([name, args]
+ * pairs) in order. Rejects if the engine cannot start or exits before answering.
+ */
+export async function mcpCalls(engine, home, calls, cwd = home) {
+  const child = spawn(engine, ['serve'], { cwd, env: childEnv(process.env, home), stdio: ['pipe', 'pipe', 'ignore'] });
   let buf = '';
   const waiters = new Map();
+  let gone = null;
+  const failAll = (err) => {
+    gone ??= err;
+    for (const w of waiters.values()) w.reject(gone);
+    waiters.clear();
+  };
+  // Listen from the start: a crash before the first answer must still end the eval with an error.
+  const exited = new Promise((resolve) => {
+    child.once('error', (err) => { failAll(new Error(`engine could not start: ${err.message}`)); resolve(); });
+    child.once('exit', (code, signal) => { failAll(new Error(`engine exited (code ${code}, signal ${signal}) before answering`)); resolve(); });
+  });
+  child.stdin.on('error', () => { /* the exit handler reports it */ });
   child.stdout.setEncoding('utf8').on('data', (c) => {
     buf += c;
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      try { const m = JSON.parse(line); waiters.get(m.id)?.(m); } catch { /* not a response */ }
+      try { const m = JSON.parse(line); waiters.get(m.id)?.resolve(m); } catch { /* not a response */ }
     }
   });
   let id = 0;
   const call = (method, params) => new Promise((resolve, reject) => {
+    if (gone) { reject(gone); return; }
     const k = ++id;
-    const timer = setTimeout(() => reject(new Error(`MCP ${method} timed out`)), 120_000);
-    waiters.set(k, (m) => { clearTimeout(timer); resolve(m); });
+    const timer = setTimeout(() => { waiters.delete(k); reject(new Error(`MCP ${method} timed out`)); }, 120_000);
+    waiters.set(k, {
+      resolve: (m) => { clearTimeout(timer); waiters.delete(k); resolve(m); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+    });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: k, method, params }) + '\n');
   });
   try {
@@ -174,8 +201,8 @@ async function mcpCalls(engine, home, calls) {
     }
     return out;
   } finally {
-    child.kill();
-    await new Promise((r) => child.once('exit', r));
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
   }
 }
 
@@ -187,28 +214,79 @@ async function mcpCalls(engine, home, calls) {
  */
 export async function buildTemplate(engine, dir) {
   fs.mkdirSync(dir, { recursive: true });
-  await mcpCalls(engine, dir, [['session_start', {}]]);
-  await mcpCalls(engine, dir, SEED.map(({ content, ...rest }) => ['memory_store', { content, ...rest }]));
+  // The engine starts in an empty directory, so project-docs ingest has nothing to read.
+  const cwd = fs.mkdtempSync(dir + '-cwd-');
+  await mcpCalls(engine, dir, [['session_start', {}]], cwd);
+  await mcpCalls(engine, dir, SEED.map(({ content, ...rest }) => ['memory_store', { content, ...rest }]), cwd);
   const check = fs.mkdtempSync(dir + '-check-');
   fs.cpSync(dir, check, { recursive: true });
   try {
-    const [start, s1, s2] = await mcpCalls(engine, check, [
+    const [start, s1, s2, status] = await mcpCalls(engine, check, [
       ['session_start', {}],
       ['memory_search', { query: 'staging database for Larkspur' }],
       ['memory_search', { query: 'deploy freeze weekday' }],
-    ]);
+      ['status', {}],
+    ], cwd);
+    const entries = storedEntries(status);
+    if (entries !== SEED.length) {
+      throw new Error(`the seeded store holds ${entries} entries, not the ${SEED.length} seeded: the engine imported files `
+        + `from this machine. Use an engine that honours TOTAL_RECALL_NO_IMPORT.`);
+    }
     for (const e of SEED) if (!start.includes(e.content)) throw new Error(`session_start does not return: ${e.content}`);
     if (!s1.includes('heron-stg-7')) throw new Error('memory_search does not find the hot fact');
     if (!s2.includes('Thursdays')) throw new Error('memory_search does not find the pinned fact');
   } finally {
-    fs.rmSync(check, { recursive: true, force: true });
+    removeDir(check);
+    removeDir(cwd);
   }
   return dir;
 }
 
+/** Entries in every tier, from the status tool's JSON (pinned entries are counted within hot). */
+export function storedEntries(statusText) {
+  const sizes = JSON.parse(statusText).tierSizes ?? {};
+  return Object.entries(sizes)
+    .filter(([k]) => /^(hot|warm|cold)_/.test(k))
+    .reduce((n, [, v]) => n + (Number(v) || 0), 0);
+}
+
+/**
+ * Remove a directory, retrying while a process (an engine that has not quite exited, on Windows)
+ * still holds a file in it. A failure is reported, never thrown: it must not end the eval.
+ */
+function removeDir(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  } catch (e) {
+    process.stderr.write(`warning: could not remove ${dir}: ${e.message}\n`);
+  }
+}
+
 // ---- one run ------------------------------------------------------------------------------------
 
-function runClaude({ prompt, pluginDir, model, home, cwd, budget }) {
+/**
+ * How to start Claude Code: a JavaScript entry (an npm install's cli.js) runs under this Node, since a
+ * .cmd shim cannot be started without a shell; anything else is started directly.
+ */
+export function claudeCommand(claude, args) {
+  return /\.(c|m)?js$/i.test(claude) ? [process.execPath, [claude, ...args]] : [claude, args];
+}
+
+/** Fails early, with advice, when Claude Code cannot be started. */
+async function checkClaude(claude) {
+  const [cmd, args] = claudeCommand(claude, ['--version']);
+  const ok = await new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: 'ignore' });
+    child.once('error', () => resolve(false));
+    child.once('exit', (code) => resolve(code === 0));
+  });
+  if (!ok) {
+    throw new Error(`cannot start Claude Code as "${claude}". Pass --claude with the path to claude.exe or, for an `
+      + `npm install, to its cli.js (on Windows the npm install's claude.cmd cannot be started without a shell).`);
+  }
+}
+
+function runClaude({ claude, prompt, pluginDir, model, home, cwd, budget }) {
   const args = [
     '-p', prompt,
     '--model', model,
@@ -229,13 +307,22 @@ function runClaude({ prompt, pluginDir, model, home, cwd, budget }) {
   for (const k of ['CLAUDE_PLUGIN_ROOT', 'CURSOR_PLUGIN_ROOT', 'COPILOT_CLI', 'CLAUDECODE']) delete env[k];
   return new Promise((resolve) => {
     // No shell: on Windows a shell joins the arguments unescaped and splits the prompt.
-    const child = spawn('claude', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const [cmd, cmdArgs] = claudeCommand(claude, args);
+    const child = spawn(cmd, cmdArgs, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
+    let done = false;
+    const finish = (code, error) => {
+      if (done) return;
+      done = true;
+      clearTimeout(watchdog);
+      resolve({ code, stdout, stderr: error ? `${stderr}${error}\n` : stderr, error });
+    };
     child.stdout.setEncoding('utf8').on('data', (c) => { stdout += c; });
     child.stderr.setEncoding('utf8').on('data', (c) => { stderr += c; });
     const watchdog = setTimeout(() => child.kill(), 300_000);
-    child.on('close', (code) => { clearTimeout(watchdog); resolve({ code, stdout, stderr }); });
+    child.on('error', (err) => finish(null, `could not start Claude Code: ${err.message}`));
+    child.on('close', (code) => finish(code, null));
   });
 }
 
@@ -255,6 +342,16 @@ function countOf(haystack, needle) {
   let n = 0;
   for (let i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length)) n++;
   return n;
+}
+
+/** Memories and knowledge a session_start result says it imported (zero when it says nothing). */
+function importedOf(text) {
+  try {
+    const rows = JSON.parse(text).importSummary ?? [];
+    return rows.reduce((n, r) => n + (Number(r.memoriesImported) || 0) + (Number(r.knowledgeImported) || 0), 0);
+  } catch {
+    return 0;
+  }
 }
 
 export function summarize(stdout) {
@@ -319,6 +416,7 @@ export function summarize(stdout) {
     memoryHookFired: hookContexts.some((h) => h.memory),
     passedDeliveredToken: sessionStartResults.some((r) => typeof r.input?.delivered === 'string'),
     sessionStartResultChars: sessionStartResults.reduce((n, r) => n + r.text.length, 0),
+    importedFromMachine: sessionStartResults.reduce((n, r) => n + importedOf(r.text), 0),
     deliveries,
     maxDeliveries: Math.max(0, ...deliveries),
     minDeliveries: Math.min(...deliveries),
@@ -332,8 +430,10 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   fs.mkdirSync(opts.out, { recursive: true });
   fs.mkdirSync(opts.scratch, { recursive: true });
+  await checkClaude(opts.claude);
   const scratch = fs.mkdtempSync(path.join(opts.scratch, 'tr-startup-eval-'));
   const template = await buildTemplate(opts.engine, path.join(scratch, 'template'));
+  const writeRows = () => fs.writeFileSync(path.join(opts.out, 'rows.json'), JSON.stringify(rows, null, 2));
   const rows = [];
   let i = 0;
   // Interleave variants and models so drift over time hits every cell alike.
@@ -348,32 +448,35 @@ async function main() {
         fs.mkdirSync(cwd, { recursive: true });
         const t0 = Date.now();
         const { prompt, graders } = SCENARIOS[scenario];
-        const ran = await runClaude({ prompt, pluginDir: variant.dir, model, home, cwd, budget: opts.budget });
+        const ran = await runClaude({ claude: opts.claude, prompt, pluginDir: variant.dir, model, home, cwd, budget: opts.budget });
         const s = summarize(ran.stdout);
         const grades = Object.fromEntries(Object.entries(graders).map(([k, g]) => [k, g(s.answer)]));
         const row = {
-          scenario, variant: variant.name, model, rep, exit: ran.code, ms: Date.now() - t0,
+          scenario, variant: variant.name, model, rep, exit: ran.code, error: ran.error ?? null, ms: Date.now() - t0,
           grades, correct: Object.values(grades).every(Boolean), ...s,
         };
         rows.push(row);
         fs.writeFileSync(path.join(opts.out, `run-${String(i).padStart(3, '0')}.jsonl`), ran.stdout);
+        writeRows(); // after every run, so a later failure loses nothing already graded
         process.stderr.write(`${i} ${scenario} ${variant.name} ${model} rep${rep}: ${JSON.stringify(grades)} `
-          + `session_start=${row.calledSessionStart} memoryHook=${row.memoryHookFired} $${row.costUsd}\n`);
-        fs.rmSync(runDir, { recursive: true, force: true });
+          + `session_start=${row.calledSessionStart} memoryHook=${row.memoryHookFired} $${row.costUsd}`
+          + (row.importedFromMachine ? ` WARNING: imported ${row.importedFromMachine} entries from this machine` : '')
+          + (row.error ? ` ERROR: ${row.error}` : '') + '\n');
+        removeDir(runDir);
       }
     }
   }
-  fs.writeFileSync(path.join(opts.out, 'rows.json'), JSON.stringify(rows, null, 2));
+  writeRows();
   fs.writeFileSync(path.join(opts.out, 'summary.json'), JSON.stringify(aggregate(rows), null, 2));
   console.log(JSON.stringify(aggregate(rows), null, 2));
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeDir(scratch);
 }
 
 export function aggregate(rows) {
   const cells = {};
   for (const r of rows) {
     const key = `${r.scenario} | ${r.variant} | ${r.model}`;
-    const c = (cells[key] ??= { runs: 0, correct: 0, byGrader: {}, calledSessionStart: 0, passedDeliveredToken: 0, calledAnyTotalRecallTool: 0, memoryHookFired: 0, deliveredOnce: 0, duplicated: 0, missing: 0, errors: 0, costUsd: 0, inputTokens: 0, turns: 0 });
+    const c = (cells[key] ??= { runs: 0, correct: 0, byGrader: {}, calledSessionStart: 0, passedDeliveredToken: 0, calledAnyTotalRecallTool: 0, memoryHookFired: 0, deliveredOnce: 0, duplicated: 0, missing: 0, importedFromMachine: 0, errors: 0, costUsd: 0, inputTokens: 0, turns: 0 });
     c.runs++;
     c.correct += r.correct ? 1 : 0;
     for (const [k, v] of Object.entries(r.grades)) c.byGrader[k] = (c.byGrader[k] ?? 0) + (v ? 1 : 0);
@@ -384,6 +487,7 @@ export function aggregate(rows) {
     c.deliveredOnce += r.maxDeliveries === 1 && r.minDeliveries === 1 ? 1 : 0;
     c.duplicated += r.maxDeliveries > 1 ? 1 : 0;
     c.missing += r.minDeliveries === 0 ? 1 : 0;
+    c.importedFromMachine += r.importedFromMachine ? 1 : 0;
     c.errors += r.isError ? 1 : 0;
     c.costUsd += r.costUsd ?? 0;
     c.turns += r.numTurns ?? 0;

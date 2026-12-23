@@ -658,7 +658,7 @@ public static class ServerComposition
             var fileIngester = new FileIngester(index, validator);
 
             // Host importer set — mirrors ImportHostCommand.Execute.
-            var importers = new List<IImporter>
+            var importers = ImportSwitch.Apply(new List<IImporter>
             {
                 new ClaudeCodeImporter(store, embedder, vec, importLog),
                 new CopilotCliImporter(store, embedder, vec, importLog),
@@ -667,17 +667,17 @@ public static class ServerComposition
                 new OpenCodeImporter(store, embedder, vec, importLog),
                 new HermesImporter(store, embedder, vec, importLog),
                 new ProjectDocsImporter(fileIngester, index, importLog),
-            };
+            });
 
             // Usage tracking wiring — Phase 1 registers Claude Code only.
             // Phase 2 adds Copilot CLI. See token-usage-tracking spec §5.
             var usageEventLog = new TotalRecall.Infrastructure.Telemetry.UsageEventLog(conn);
             var usageWatermarks = new TotalRecall.Infrastructure.Telemetry.UsageWatermarkStore(conn);
-            var usageImporters = new List<TotalRecall.Infrastructure.Usage.IUsageImporter>
+            var usageImporters = ImportSwitch.Apply(new List<TotalRecall.Infrastructure.Usage.IUsageImporter>
             {
                 new TotalRecall.Infrastructure.Usage.ClaudeCodeUsageImporter(),
                 new TotalRecall.Infrastructure.Usage.CopilotCliUsageImporter(),
-            };
+            });
             var usageRollup = new TotalRecall.Infrastructure.Telemetry.UsageDailyRollup(conn);
             var usageIndexer = new TotalRecall.Infrastructure.Usage.UsageIndexer(
                 usageImporters, usageEventLog, usageWatermarks, rollup: usageRollup);
@@ -1068,7 +1068,7 @@ public static class ServerComposition
             var validator = new IngestValidator(embedder, vec, store);
             var fileIngester = new FileIngester(index, validator);
 
-            var importers = new List<IImporter>
+            var importers = ImportSwitch.Apply(new List<IImporter>
             {
                 new ClaudeCodeImporter(store, embedder, vec, importLog),
                 new CopilotCliImporter(store, embedder, vec, importLog),
@@ -1077,7 +1077,7 @@ public static class ServerComposition
                 new OpenCodeImporter(store, embedder, vec, importLog),
                 new HermesImporter(store, embedder, vec, importLog),
                 new ProjectDocsImporter(fileIngester, index, importLog),
-            };
+            });
 
             var sessionLifecycle = new SessionLifecycle(importers, store, compactionLog,
                 storageMode: storageMode,
@@ -1221,7 +1221,7 @@ public static class ServerComposition
             var validator = new IngestValidator(embedder, vec, routingStore);
             var fileIngester = new FileIngester(index, validator);
 
-            var importers = new List<IImporter>
+            var importers = ImportSwitch.Apply(new List<IImporter>
             {
                 new ClaudeCodeImporter(routingStore, embedder, vec, importLog),
                 new CopilotCliImporter(routingStore, embedder, vec, importLog),
@@ -1230,15 +1230,15 @@ public static class ServerComposition
                 new OpenCodeImporter(routingStore, embedder, vec, importLog),
                 new HermesImporter(routingStore, embedder, vec, importLog),
                 new ProjectDocsImporter(fileIngester, index, importLog),
-            };
+            });
 
             var usageEventLog = new TotalRecall.Infrastructure.Telemetry.UsageEventLog(conn);
             var usageWatermarks = new TotalRecall.Infrastructure.Telemetry.UsageWatermarkStore(conn);
-            var usageImporters = new List<TotalRecall.Infrastructure.Usage.IUsageImporter>
+            var usageImporters = ImportSwitch.Apply(new List<TotalRecall.Infrastructure.Usage.IUsageImporter>
             {
                 new TotalRecall.Infrastructure.Usage.ClaudeCodeUsageImporter(),
                 new TotalRecall.Infrastructure.Usage.CopilotCliUsageImporter(),
-            };
+            });
             var usageRollup = new TotalRecall.Infrastructure.Telemetry.UsageDailyRollup(conn);
             var usageIndexer = new TotalRecall.Infrastructure.Usage.UsageIndexer(
                 usageImporters, usageEventLog, usageWatermarks,

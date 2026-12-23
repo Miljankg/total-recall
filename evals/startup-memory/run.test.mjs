@@ -1,7 +1,10 @@
 // evals/startup-memory/run.test.mjs — the eval harness's offline parts (no model, no engine).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { childEnv, SEED, summarize, aggregate } from './run.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { childEnv, SEED, summarize, aggregate, mcpCalls, storedEntries, claudeCommand } from './run.mjs';
 
 test('childEnv points the store at the run home and drops anything that could point it elsewhere', () => {
   const parent = {
@@ -18,7 +21,45 @@ test('childEnv points the store at the run home and drops anything that could po
   assert.equal('TOTAL_RECALL_CORTEX_URL' in env, false);
   assert.equal('TOTAL_RECALL_CORTEX_PAT' in env, false);
   assert.equal(env.PATH, '/usr/bin');
+  assert.equal(env.TOTAL_RECALL_NO_IMPORT, '1', 'nothing from this machine is imported into the eval store');
   assert.equal(parent.TOTAL_RECALL_DB_PATH, '/home/dev/.total-recall/total-recall.db', 'the parent is not changed');
+});
+
+// ---- the engine and Claude Code as child processes ----
+
+function tmp() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'tr-eval-test-'));
+}
+
+test('mcpCalls fails, and does not hang or end the process quietly, when the engine exits at once', async () => {
+  const dir = tmp();
+  try {
+    // `node serve` exits with an error straight away: there is no file named serve.
+    await assert.rejects(mcpCalls(process.execPath, dir, [['session_start', {}]], dir), /engine exited/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('mcpCalls fails when the engine cannot be started', async () => {
+  const dir = tmp();
+  try {
+    await assert.rejects(mcpCalls(path.join(dir, 'no-such-engine'), dir, [['session_start', {}]], dir), /could not start/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('claudeCommand runs a JavaScript entry under this Node and starts anything else directly', () => {
+  assert.deepEqual(claudeCommand('C:/npm/node_modules/@anthropic-ai/claude-code/cli.js', ['-p', 'x']),
+    [process.execPath, ['C:/npm/node_modules/@anthropic-ai/claude-code/cli.js', '-p', 'x']]);
+  assert.deepEqual(claudeCommand('claude', ['--version']), ['claude', ['--version']]);
+  assert.deepEqual(claudeCommand('C:/bin/claude.exe', ['--version']), ['C:/bin/claude.exe', ['--version']]);
+});
+
+test('storedEntries counts every tier from the status tool, pinned entries once', () => {
+  const status = JSON.stringify({ tierSizes: { hot_memories: 22, hot_knowledge: 0, warm_memories: 6, warm_knowledge: 1, cold_memories: 0, cold_knowledge: 0, pinned_memories: 2, pinned_knowledge: 0 } });
+  assert.equal(storedEntries(status), 29);
 });
 
 // ---- counting deliveries (summarize, aggregate) ----
@@ -28,7 +69,7 @@ const SS = 'mcp__plugin_total-recall_total-recall__session_start';
 const SEARCH = 'mcp__plugin_total-recall_total-recall__memory_search';
 
 /** A stream-json transcript, one event per line, as `claude --output-format stream-json --verbose` prints it. */
-function stream({ hook = null, sessionStart = null, token = null, search = null } = {}) {
+function stream({ hook = null, sessionStart = null, token = null, search = null, imports = null } = {}) {
   const events = [{ type: 'system', subtype: 'init', mcp_servers: [] }];
   if (hook !== null) {
     const output = JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: hook } });
@@ -38,7 +79,8 @@ function stream({ hook = null, sessionStart = null, token = null, search = null 
   const results = [];
   if (sessionStart !== null) {
     uses.push({ type: 'tool_use', id: 'tu-ss', name: SS, input: token ? { delivered: token } : {} });
-    results.push({ type: 'tool_result', tool_use_id: 'tu-ss', content: [{ type: 'text', text: JSON.stringify({ context: sessionStart }) }] });
+    const body = imports === null ? { context: sessionStart } : { importSummary: imports, context: sessionStart };
+    results.push({ type: 'tool_result', tool_use_id: 'tu-ss', content: [{ type: 'text', text: JSON.stringify(body) }] });
   }
   if (search !== null) {
     uses.push({ type: 'tool_use', id: 'tu-search', name: SEARCH, input: { query: 'x' } });
@@ -107,4 +149,19 @@ test('aggregate sorts each run into delivered once, duplicated or missing', () =
   assert.equal(c.memoryHookFired, 2, 'only a context with the preamble is the memory hook');
   assert.equal(c.calledSessionStart, 1);
   assert.equal(c.avgInputTokens, 115);
+});
+
+test('a run whose session_start imported files from this machine is flagged and counted', () => {
+  const imports = [
+    { tool: 'claude-code', memoriesImported: 6, knowledgeImported: 1 },
+    { tool: 'cursor', memoriesImported: 0, knowledgeImported: 0 },
+  ];
+  const flagged = summarize(stream({ hook: HOOK, sessionStart: ALL, imports }));
+  assert.equal(flagged.importedFromMachine, 7);
+  const clean = summarize(stream({ hook: HOOK, sessionStart: ALL, imports: [] }));
+  assert.equal(clean.importedFromMachine, 0);
+
+  const row = (s) => ({ scenario: 'startup', variant: 'v', model: 'm', grades: { hot: true }, correct: true, ...s });
+  const cells = aggregate([row(flagged), row(clean)]);
+  assert.equal(cells['startup | v | m'].importedFromMachine, 1);
 });
