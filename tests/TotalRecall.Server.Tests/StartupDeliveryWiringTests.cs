@@ -152,6 +152,30 @@ public sealed class StartupDeliveryWiringTests : IDisposable
         }
     }
 
+    [Fact]
+    public void The_host_sends_the_hooks_command_to_the_startup_context_entry_before_the_cli()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "TotalRecall.Host", "Program.cs")))
+            root = root.Parent;
+        Assert.NotNull(root);
+
+        // The hook script runs `<engine> startup-context --host claude-code`.
+        var script = File.ReadAllText(Path.Combine(root!.FullName, "hooks", "session-context", "run.sh"));
+        Assert.Contains($"\"$engine\" {StartupContextCommand.Name} --host claude-code", script);
+
+        // Program routes that word to the production entry, ahead of the CLI (which would reject it).
+        var program = File.ReadAllText(Path.Combine(root.FullName, "src", "TotalRecall.Host", "Program.cs"));
+        var dispatch = program.IndexOf("args[0] == TotalRecall.Server.StartupContextCommand.Name", StringComparison.Ordinal);
+        var call = program.IndexOf("TotalRecall.Server.StartupContextCommand.Run(args, Console.In, Console.Out)", StringComparison.Ordinal);
+        var cli = program.IndexOf("TotalRecall.Cli.CliApp.RunAsync(args)", StringComparison.Ordinal);
+        Assert.True(dispatch >= 0 && call > dispatch && cli > call, "Program.cs must dispatch startup-context to StartupContextCommand.Run before the CLI");
+
+        // The server's session_start reads delivery records from the data directory the hook writes them to.
+        var composition = File.ReadAllText(Path.Combine(root.FullName, "src", "TotalRecall.Server", "ServerComposition.cs"));
+        Assert.Contains("readDelivery: token => StartupDelivery.Read(Infrastructure.Config.ConfigLoader.GetDataDir(), token, DateTimeOffset.UtcNow)", composition);
+    }
+
     // ---- the storage mode, read from config.toml ----
 
     /// <summary>An installed database in the data directory (migrated, through one session_start) holding one pin.</summary>

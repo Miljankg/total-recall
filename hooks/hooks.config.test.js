@@ -58,8 +58,9 @@ test('hooks.json registers the live-marker wrapper second in SessionStart and Us
     // SessionStart also has the compact-only group of the compaction breadcrumb (next test), after this one.
     assert.equal(groups.length, event === 'SessionStart' ? 2 : 1, `${event} groups`);
     const entries = groups[0].hooks;
-    // SessionStart also has the task-tools line (#229), a short output of its own, after these two.
-    assert.equal(entries.length, event === 'SessionStart' ? 3 : 2, `${event} entries`);
+    // SessionStart also has the task-tools line (#229) and the memory block, each an output of its own,
+    // after these two.
+    assert.equal(entries.length, event === 'SessionStart' ? 4 : 2, `${event} entries`);
     assert.deepEqual(entries[0], { type: 'command', command: original[event] }, `${event}: the original entry is first and unchanged`);
     assert.deepEqual(entries[1], {
       type: 'command',
@@ -78,6 +79,16 @@ test('hooks.json registers the task-tools line as its own SessionStart entry, fo
     command: 'bash "$CLAUDE_PLUGIN_ROOT/hooks/task-nudge/run.sh"',
     timeout: 5,
   });
+});
+
+test('hooks.json registers the memory block as its own SessionStart entry, for every source', () => {
+  const [group] = loadHooksConfig().hooks.SessionStart;
+  assert.deepEqual(group.hooks[3], {
+    type: 'command',
+    command: 'bash "$CLAUDE_PLUGIN_ROOT/hooks/session-context/run.sh"',
+    timeout: 10,
+  });
+  assert.ok(fs.existsSync(path.join(__dirname, 'session-context', 'run.sh')));
 });
 
 test('hooks.json registers the compaction breadcrumb in its own compact-only SessionStart group', () => {
