@@ -74,7 +74,7 @@ public static class StartupContextCommand
                 return 0;
             }
             using MsSqliteConnection conn = SqliteConnection.OpenReadOnly(dbPath, ReadBusyTimeoutMs);
-            if (!IsCurrent(conn))
+            if (!IsCurrent(conn, mode))
             {
                 output.WriteLine("{}");
                 return 0;
@@ -98,9 +98,13 @@ public static class StartupContextCommand
 
     /// <summary>
     /// True only for a database this engine would use as is: the latest schema version, the
-    /// TS-migration marker (any value; it is a timestamp) and the tier v2 flag set to "1".
+    /// TS-migration marker (any value; it is a timestamp) and, except in cortex mode, the tier v2
+    /// flag set to "1". The flag is written by the one-time data move that session_start runs only on
+    /// a plain SqliteStore (SessionLifecycle.RunInit). Cortex mode's store is a RoutingStore, so its
+    /// session_start never runs that move and lists the tables as they are; requiring the flag there
+    /// would leave a database only ever used with cortex without the block for good.
     /// </summary>
-    internal static bool IsCurrent(MsSqliteConnection conn)
+    internal static bool IsCurrent(MsSqliteConnection conn, string mode)
     {
         if (!TableExists(conn, "_schema_version") || !TableExists(conn, "_meta")) return false;
         using (var cmd = conn.CreateCommand())
@@ -109,7 +113,7 @@ public static class StartupContextCommand
             if (cmd.ExecuteScalar() is not long version || version != MigrationRunner.LatestVersion) return false;
         }
         return MetaValue(conn, MigrationRunner.MigrationCompleteMarkerKey) is not null
-            && MetaValue(conn, TierV2DataMigration.Flag) == "1";
+            && (mode == "cortex" || MetaValue(conn, TierV2DataMigration.Flag) == "1");
     }
 
     private static bool TableExists(MsSqliteConnection conn, string name)
