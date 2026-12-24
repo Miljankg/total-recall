@@ -10,7 +10,7 @@ const DAY_MS = 86400000;
 // The least number of minutes a sync must be seen to stay overdue before the panel says so.
 const STALL_MINUTES = 15;
 
-const TOOL_PREFIXES = ['mcp__plugin_total-recall_total-recall__', 'mcp__total-recall__'];
+export const TOOL_PREFIXES = ['mcp__plugin_total-recall_total-recall__', 'mcp__total-recall__'];
 const TOOL_COUNTERS = new Map([
   ['memory_search', 'searches'],
   ['kb_search', 'searches'],
@@ -25,7 +25,7 @@ const MOVING_TOOLS = new Set([
 ]);
 
 const TASK_STATUSES = ['pending', 'in_progress', 'completed'];
-const TASK_MARKS = { completed: '✓', in_progress: '●', pending: '○' };
+const TASK_MARKS = { in_progress: '●', pending: '○' };
 
 const CHOICES = ['sidebar', 'line', 'off', 'status'];
 
@@ -33,19 +33,32 @@ const CHOICES = ['sidebar', 'line', 'off', 'status'];
 // with an error the person sees.
 const SCROLL_SINCE = [2, 1, 346];
 
-/** Whether the sidebar's sections may scroll in this version of Claude Code. */
-export function canScroll(version) {
+// Whether this version of Claude Code is `since` or later.
+const isFrom = (version, since) => {
   const found = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
   if (found === null) return false;
   const parts = found.slice(1).map(Number);
-  const at = parts.findIndex((part, i) => part !== SCROLL_SINCE[i]);
-  return at === -1 || parts[at] > SCROLL_SINCE[at];
+  const at = parts.findIndex((part, i) => part !== since[i]);
+  return at === -1 || parts[at] > since[at];
+};
+
+/** Whether the sidebar's sections may scroll in this version of Claude Code. */
+export function canScroll(version) {
+  return isFrom(version, SCROLL_SINCE);
+}
+
+// The build a `Progress` was seen drawing on. An older one may refuse it and leave the pane empty.
+const BARS_SINCE = [2, 1, 355];
+
+/** Whether the desktop's Overview may draw the usage bars in this version of Claude Code. */
+export function canDrawBars(version) {
+  return isFrom(version, BARS_SINCE);
 }
 
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const VERSION_LENGTH = 64;
 
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
 // One value of a status with the named counts, or null unless every one of them is there.
@@ -85,7 +98,7 @@ const syncOf = (sync) => {
     : null;
 };
 
-const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
+export const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
 
 // The update's version goes into a row, so nothing but a short version number is taken.
 const versionOf = (value) => (typeof value === 'string' && value.length <= VERSION_LENGTH && VERSION.test(value)
@@ -103,7 +116,7 @@ const countsOf = (counts) => ({
   stored: counts?.stored ?? 0,
 });
 
-const jsonObject = (text) => {
+export const jsonObject = (text) => {
   try {
     const value = JSON.parse(text);
     return isObject(value) ? value : null;
@@ -167,7 +180,7 @@ export function counterOf(tool, input) {
   return counter === 'used' && input?.used === false ? null : counter;
 }
 
-const failed = (ran) => ran.deny !== undefined || Boolean(ran.isError);
+export const failed = (ran) => ran.deny !== undefined || Boolean(ran.isError);
 
 /** Whether a tool call, of any agent, succeeded and may have moved, pinned or removed memories. */
 export function movesMemories(tool, ran) {
@@ -255,11 +268,21 @@ export function tasksAfter(tasks, { tool, input, ran, isSubagent }) {
   return known;
 }
 
-const doneOf = (tasks) => tasks.filter((one) => one.status === 'completed').length;
+const TASKS_SHOWN = 5;
 
-/** `tasks <done>/<total>`, or null while there are none. */
+// Finished tasks are neither listed nor counted, and those in progress come first.
+const openTasks = (tasks) => (tasks ?? []).filter((one) => one.status !== 'completed')
+  .sort((a, b) => Number(b.status === 'in_progress') - Number(a.status === 'in_progress'));
+
+function taskRows(open) {
+  const rows = open.slice(0, TASKS_SHOWN).map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`);
+  return open.length > TASKS_SHOWN ? [...rows, `+${open.length - TASKS_SHOWN} more`] : rows;
+}
+
+/** `tasks <n> open`, or null while none is unfinished. */
 export function tasksText(tasks) {
-  return tasks?.length ? `tasks ${doneOf(tasks)}/${tasks.length}` : null;
+  const open = openTasks(tasks).length;
+  return open > 0 ? `tasks ${open} open` : null;
 }
 
 /** The command's word, or null for anything else. */
@@ -268,8 +291,12 @@ export function parseChoice(args) {
   return CHOICES.includes(word) ? word : null;
 }
 
-/** Whether a pane can dock where the last drawing was seen; `seen` is null before the first. */
+/**
+ * Whether a pane can dock where the last drawing was seen; `seen` is null before the first. The
+ * desktop app docks unless it says it cannot, and places a pane by its own width rule.
+ */
 export function canDock(seen) {
+  if (seen?.surface === 'desktop') return seen.isFullscreen !== false;
   return seen?.isFullscreen === true && seen.columns >= SIDEBAR_MIN_COLUMNS;
 }
 
@@ -291,6 +318,7 @@ export function isBarShown(choice, isPaneShowing) {
 
 /** Whether the bar offers the sidebar; asked only while the bar shows. */
 export function hasSidebarButton(choice, seen) {
+  if (seen?.surface === 'desktop') return choice !== 'off' && canDock(seen);
   return choice === 'line' || paneWanted(choice, seen);
 }
 
@@ -337,12 +365,17 @@ export function attentionOf({ engine, status, server, now, isStalled }) {
   ].filter((rows) => rows !== null);
 }
 
+// No engine yet: the plugin's server downloads it, and gives up after about twenty minutes, which the
+// mod is not told. So the words name the wait, never a download under way.
+export const ENGINE_WAIT = 'waiting for the engine download';
+export const ENGINE_WAIT_LONG = `${ENGINE_WAIT} · restart Claude if this stays`;
+
 const attentionText = (count) => `! ${count} ${count === 1 ? 'needs' : 'need'} attention`;
 
 /** The bar's line, without its buttons. What needs attention takes the pin part's place. */
 export function barText({ engine, status, server, counts, tasks, now, isStalled }) {
   const parts = ['● total-recall'];
-  if (engine === 'missing') parts.push('engine not installed yet');
+  if (engine === 'missing') parts.push(ENGINE_WAIT);
   if (engine === 'failed') parts.push('status unavailable');
   const pins = engine === 'ready' ? pinsOf(status?.pins) : null;
   const attention = attentionOf({ engine, status, server, now, isStalled }).length;
@@ -350,8 +383,8 @@ export function barText({ engine, status, server, counts, tasks, now, isStalled 
   else if (pins) parts.push(pinsText(pins));
   const { searches, stored } = countsOf(counts);
   parts.push(`searches ${searches}`, `stored ${stored}`);
-  const done = tasksText(tasks);
-  if (done !== null) parts.push(done);
+  const unfinished = tasksText(tasks);
+  if (unfinished !== null) parts.push(unfinished);
   return parts.join(' · ');
 }
 
@@ -460,7 +493,7 @@ const statusText = (engine, storage, clause) => {
   if (engine === 'ready') {
     return ['● ready', storage === null ? null : oneLine(storage), clause].filter((part) => part !== null).join(' · ');
   }
-  if (engine === 'missing') return 'engine not installed yet';
+  if (engine === 'missing') return ENGINE_WAIT_LONG;
   return engine === 'failed' ? 'status unavailable' : 'checking';
 };
 
@@ -524,9 +557,9 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
   const pullRows = issueRowsOf(pulls, 'pull');
   if (pullRows.length > 0) sections.push(sectionOf('pulls', 'PRS', [...pullRows, ...moreRowOf(pullsMore, 'pull')]));
 
-  if (tasks?.length) {
-    sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),
-      { note: `${doneOf(tasks)} of ${tasks.length}`, button: 'clear' }));
+  const open = openTasks(tasks);
+  if (open.length > 0) {
+    sections.push(sectionOf('tasks', 'TASKS', taskRows(open), { note: `${open.length} open`, button: 'clear' }));
   }
 
   // The bar's buttons, those that apply, in the alphabetical order of their labels.
@@ -653,7 +686,7 @@ export function cutToWidth(text, width) {
 
 // Format characters (direction, zero width, byte order mark) go; control characters, C1 included,
 // and the line and paragraph separators become a space, so a title is one line of plain text.
-const plainTitle = (title) => title
+export const plainTitle = (title) => title
   .replace(/\p{Cf}/gu, '')
   .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
   .replace(/\s+/gu, ' ')
@@ -760,3 +793,51 @@ export const isTrafficOff = (values) => values.some(countsAsOn);
  * limits (403 and 429): only these send the read to `gh`, which may be logged in with access.
  */
 export const needsGh = (status) => status === 403 || status === 404 || status === 422 || status === 429;
+
+// The usage bars: each keeps its own colour to half full, then warns.
+const BAR_YELLOW = '#e0b341';
+const BAR_RED = '#e05d52';
+const LIMITS = [['five_hour', '5h', '#5b8def'], ['seven_day', '7d', '#a277e0']];
+
+const mix = (from, to, share) => `#${[1, 3, 5].map((i) => Math.round(
+  parseInt(from.slice(i, i + 2), 16) * (1 - share) + parseInt(to.slice(i, i + 2), 16) * share,
+).toString(16).padStart(2, '0')).join('')}`;
+
+/** A bar's colour: its own to 50%, blending to yellow at 75% and to red at 95% and above. */
+export function barColor(own, percent) {
+  if (percent <= 50) return own;
+  if (percent <= 75) return mix(own, BAR_YELLOW, (percent - 50) / 25);
+  return mix(BAR_YELLOW, BAR_RED, Math.min(1, (percent - 75) / 20));
+}
+
+const timeLeft = (ms) => {
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+};
+
+const barOf = (label, used, detail, own) => {
+  const percent = Math.round(used);
+  return { label, percent, text: detail === null ? `${percent}%` : `${percent}% · ${detail}`, color: barColor(own, percent) };
+};
+
+/**
+ * The bars of a usage reading, `{ context, rateLimits }` as Claude Code gives them, at `now`. A value
+ * with no reading has none, nor has a limit whose window has reset since it was read.
+ */
+export function usageBars(reading, now) {
+  const bars = [];
+  const context = reading?.context;
+  if (Number.isFinite(context?.percent) && Number.isFinite(context?.tokens) && Number.isFinite(context?.window)) {
+    bars.push(barOf('context', context.percent, `${formatCount(context.tokens)} of ${formatCount(context.window)}`, '#4caf7a'));
+  }
+  for (const [kind, label, own] of LIMITS) {
+    const limit = reading?.rateLimits?.find((one) => one.kind === kind);
+    if (!Number.isFinite(limit?.percentUsed)) continue;
+    const left = Date.parse(limit.resetsAt ?? '') - now;
+    if (left <= 0) continue;
+    bars.push(barOf(label, limit.percentUsed, Number.isFinite(left) ? `resets in ${timeLeft(left)}` : null, own));
+  }
+  return bars;
+}

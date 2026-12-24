@@ -5,6 +5,87 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.17.2](https://github.com/strvmarv/total-recall/compare/v4.17.1...v4.17.2) (2026-12-24)
+
+
+### Changed
+
+* Draw the desktop panel's lines full width and underline its view tabs ([#311](https://github.com/strvmarv/total-recall/issues/311)) ([fe3f247](https://github.com/strvmarv/total-recall/commit/fe3f2478b31561309ec745d6c078efe53ec67f0a))
+
+## [4.17.1](https://github.com/strvmarv/total-recall/compare/v4.17.0...v4.17.1) (2026-12-24)
+
+
+### Changed
+
+* Separate the desktop panel's sections with lines ([#307](https://github.com/strvmarv/total-recall/issues/307)) ([0c51c22](https://github.com/strvmarv/total-recall/commit/0c51c228f7999caa3ed46a49fbebc084c72790b8))
+
+
+### Fixed
+
+* A failed knowledge ingest or refresh leaves the knowledge base as it was ([#309](https://github.com/strvmarv/total-recall/issues/309)) ([6d85a85](https://github.com/strvmarv/total-recall/commit/6d85a85c68fb7b614d0ca71e0b2f819b9a3fb3a9))
+
+## [4.17.0](https://github.com/strvmarv/total-recall/compare/v4.16.0...v4.17.0) (2026-12-24)
+
+
+### Added
+
+* List at most five unfinished tasks in the panel ([#303](https://github.com/strvmarv/total-recall/issues/303)) ([92e2185](https://github.com/strvmarv/total-recall/commit/92e21850cfb0d99c03fc00590252a37d46f71439))
+
+
+### Fixed
+
+* A tool that fails after a plugin reinstall says to restart the session ([#304](https://github.com/strvmarv/total-recall/issues/304)) ([41723cf](https://github.com/strvmarv/total-recall/commit/41723cf4dbfe6c80bc4ef53ae151de26b5af8bac))
+* Postgres: session_start and status work, and a new database accepts vectors ([#299](https://github.com/strvmarv/total-recall/issues/299)) ([980c0b5](https://github.com/strvmarv/total-recall/commit/980c0b5eaf56ccf052bcbf33e047812837c4f5e6))
+
+## [4.16.0](https://github.com/strvmarv/total-recall/compare/v4.15.1...v4.16.0) (2026-12-24)
+
+
+### Added
+
+* Show context size and 5-hour and 7-day account usage in the desktop panel ([#300](https://github.com/strvmarv/total-recall/issues/300)) ([6ad1852](https://github.com/strvmarv/total-recall/commit/6ad1852be41d266138abd5576978cd2a89c0b2c0))
+
+## [4.15.1](https://github.com/strvmarv/total-recall/compare/v4.15.0...v4.15.1) (2026-12-24)
+
+
+### Fixed
+
+* Postgres storage can store and list memories by scope ([#292](https://github.com/strvmarv/total-recall/issues/292)) ([5f6b60f](https://github.com/strvmarv/total-recall/commit/5f6b60f467618a36ed8af69f9ff1c1b29c0159e6))
+* the panel draws in Claude Desktop again ([#295](https://github.com/strvmarv/total-recall/issues/295)) ([de51684](https://github.com/strvmarv/total-recall/commit/de5168435aa2c5755c1c45cb95fc37163f0d6a82))
+* the panel says it is waiting for the engine, and looks again ([#296](https://github.com/strvmarv/total-recall/issues/296)) ([85e8a14](https://github.com/strvmarv/total-recall/commit/85e8a14af18c4458465e8607923145818cc72c86))
+
+## [4.15.0](https://github.com/strvmarv/total-recall/compare/v4.14.1...v4.15.0) (2026-12-24)
+
+
+### Added
+
+* See and fix what this session used in the desktop panel ([#290](https://github.com/strvmarv/total-recall/issues/290)) ([3439ef6](https://github.com/strvmarv/total-recall/commit/3439ef6785add62f269125cfecd3970155675eed))
+
+## [4.14.1](https://github.com/strvmarv/total-recall/compare/v4.14.0...v4.14.1) (2026-12-24)
+
+
+### Changed
+
+* first pass at the plugin directory findings ([#286](https://github.com/strvmarv/total-recall/issues/286)) ([0bb0286](https://github.com/strvmarv/total-recall/commit/0bb0286205d04e05bea03ee65e7889c3f36fae78))
+
+
+### Fixed
+
+* `memory export` and `memory import` work on a database of any size ([#283](https://github.com/strvmarv/total-recall/issues/283)) ([9849e94](https://github.com/strvmarv/total-recall/commit/9849e94baeecf70446430feb101e79646decdd78))
+
+## [4.14.0](https://github.com/strvmarv/total-recall/compare/v4.13.4...v4.14.0) (2026-12-24)
+
+
+### Added
+
+* The panel's sidebar docks in Claude Desktop's Code tab ([#275](https://github.com/strvmarv/total-recall/issues/275)) ([c16d6a5](https://github.com/strvmarv/total-recall/commit/c16d6a5f7bdb5094ce65fb1c121f69d6b96add5b))
+
+## [4.13.4](https://github.com/strvmarv/total-recall/compare/v4.13.3...v4.13.4) (2026-12-23)
+
+
+### Fixed
+
+* memory_store saves the given entryType, and stored memories are repaired ([#268](https://github.com/strvmarv/total-recall/issues/268)) ([69812a4](https://github.com/strvmarv/total-recall/commit/69812a487087dda7ebfb62999b34d9022757fd4d))
+
 ## [4.13.3](https://github.com/strvmarv/total-recall/compare/v4.13.2...v4.13.3) (2026-12-23)
 
 
