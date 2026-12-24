@@ -2,7 +2,7 @@
 
 ## Goal
 
-In Claude Code, total-recall's memory reaches the model only in the result of the `session_start` tool, and only when the model follows the startup instruction to call that tool first. Models often skip it: in the evaluation below Haiku 5.5 never called it on its own (0 of 20 runs), and Sonnet 5.6 did in half of them. A model that skips it works without the person's pinned directives and hot memories, and a model that wants a fact searches memory instead, which costs extra turns and tokens.
+In Claude Code, total-recall's memory reaches the model only in the result of the `session_start` tool, and only when the model follows the startup instruction to call that tool first. Models skip it: in the evaluation below Haiku 5.5 never called it on its own (0 of 20 runs), and Sonnet 5.6 skipped it in 2 of 20, the 2 runs in which it missed a pinned rule. A model that skips it works without the person's pinned directives and hot memories, and a model that wants a fact searches memory instead, which costs extra turns and tokens.
 
 The plugin puts the pinned block and the hot tier into the model's context before the first turn, from a `SessionStart` hook, and `session_start` no longer sends the same memories a second time.
 
