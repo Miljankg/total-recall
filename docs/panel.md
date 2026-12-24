@@ -7,10 +7,13 @@ No other harness has it.
 ## What it needs
 
 - **Claude Code 2.1.346 or later.** That is the version it was built and tested on. Older builds with mods (2.1.301, 2.1.325 and 2.1.326 were tried) show it too, except that the whole sidebar scrolls, header included. A build without mod support loads the plugin's hooks and MCP server as before and shows no panel.
-- **For the sidebar:** the terminal's fullscreen layout, and 144 columns for it to open by itself. From 110 columns you can open it with the `Sidebar` button or `/total-recall-panel sidebar`. Narrower, or not fullscreen (as under tmux by default), you get the one-line bar above the prompt instead.
-- **The engine** that the plugin downloads on first launch. Until it is there the panel says `engine not installed yet`.
+- **For the sidebar in a terminal:** its fullscreen layout, and 144 columns for it to open by itself. From 110 columns you can open it with the `Sidebar` button or `/total-recall-panel sidebar`. Narrower, or not fullscreen (as under tmux by default), you get the one-line bar above the prompt instead.
+- **For the sidebar in the Claude desktop app's Code tab:** nothing more. It opens by itself where the app has room for a pane, and the app decides that, so there is no column rule. Until it is placed, the bar shows with a `Sidebar` button. A minimized sidebar shows the bar's one line. Phone and VS Code get the bar.
+- **The engine** that the plugin downloads on first launch. Until it is there the panel says `waiting for the engine download` and looks again every ten seconds, for half an hour. The download is retried for about twenty minutes; if the panel still waits after that, restart Claude.
 
 It was tested on macOS. Windows and Linux have not been tried.
+
+With a terminal and the desktop app on one session, the terminal keeps its bar unless it has itself drawn the sidebar docked. Where the terminal is too narrow for it and draws the pane above the prompt, the pane says the sidebar is shown in the desktop app; closing it there closes the desktop's too and picks the line bar.
 
 ## Turning it off
 
@@ -24,16 +27,36 @@ It was tested on macOS. Windows and Linux have not been tried.
 
 | Section | What it shows |
 |---|---|
-| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS |
-| Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `engine not installed yet`, or `status unavailable` |
+| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS, or in its heading [on the desktop](#buttons-on-the-desktop). The desktop app names and places them [differently](#buttons-on-the-desktop) |
+| Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `waiting for the engine download · restart Claude if this stays`, or `status unavailable` |
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
 | MEMORY | Hot, warm and cold memory counts, at the right of the heading how many pinned directives apply to this project (`3 pins`), and under the counts three rows of tokens used, input and output, today, over 7 days and over 30 days (see [Tokens used](#tokens-used)) |
 | ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
 | PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, a draft marked `draft:`, and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
-| TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
+| TASKS | Only while a task is unfinished: up to five of the session's [unfinished tasks](#tasks), those in progress first, then `+<n> more`; how many are unfinished at the right of the heading; and `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
+
+### Buttons on the desktop
+
+In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues) and above TASKS, and in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`. From Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+
+### Usage bars (desktop)
+
+Between the last section and the commands, under a dim rule of their own, `Overview` draws up to three bars:
+
+| Bar | Shows |
+|---|---|
+| `context` | How full the context window is, as the status line reports it, and the tokens used of the window: `46% · 457k of 1.0M` |
+| `5h` | How much of the account's 5-hour limit is used, and the time until it resets: `27% · resets in 3h` |
+| `7d` | The same for the 7-day limit |
+
+The time left is rounded down: minutes under an hour, hours under 48 hours, then days. Up to 50% a bar has its own colour (green, blue, purple); as it fills, the colour shifts through yellow at 75% to red at 95% and above.
+
+A bar with no reading is left out: all three before the first response of a session, `context` until the next response after a `/clear`, `/resume` or compaction, `5h` and `7d` without a subscription, and a limit whose reset time has passed since it was read. With no bar there is no second rule. Claude Code reports these figures to the panel; it makes no request of its own for them. The bars need Claude Code 2.1.355 or later.
+
+The terminal sidebar, the line bar and the `Now` view have no bars.
 
 ### Tokens used
 
@@ -53,10 +76,11 @@ The first time the sidebar opens it shows a short card instead, until you press 
 
 The panel shows the tasks of Claude Code's own task tools (`TaskCreate`, `TaskUpdate`, `TodoWrite`). Some sessions have none of those, so total-recall offers [`task_create`, `task_update` and `task_list`](tools.md), and a short instruction at session start tells the model to use them for work of several steps when it has no task tool of its own.
 
-The panel only mirrors calls; you can ask the model to add or update a task. total-recall's own list lives in the server's memory, holds at most 50 tasks and is shared with subagents:
+A finished task is neither listed nor counted, here or in the line bar (`tasks 3 open`). The panel only mirrors calls; you can ask the model to add or update a task. total-recall's own list lives in the server's memory, holds at most 50 unfinished tasks and is shared with subagents:
 
 - `/clear`, `/resume` and `Clear` empty the panel's view, not the server's list. The list comes back with the next `task_update` or `task_list`, or with the next `task_create` while a task in it is unfinished.
 - When every task is completed, the next `task_create` starts a new list.
+- A finished task takes no room: when a new task needs it, the oldest finished one is dropped.
 - An answer from total-recall's tools replaces everything in `TASKS`, tasks of Claude Code's own tools included. Use one set or the other in a session.
 - The list is gone when the server stops.
 
@@ -76,10 +100,43 @@ The panel reads the pull requests the same way as the issues and on a clock of i
 
 To turn it off, set the plugin's `pullRequests` option to false (`claude plugin configure total-recall`, or the plugin's options in Claude Code's settings); the `issues` option does not affect it, and it does not affect the issues. `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set to a value that is not empty, `0` or `false` turns off both lists. The `updates.check` setting does not apply, because the engine does not make these requests. What is sent, and to whom: [PRIVACY.md](../PRIVACY.md).
 
+## The Now view (desktop)
+
+In the desktop app's Code tab the sidebar has two tabs at its top: `Overview`, the sidebar described above, which is shown first, and `Now`, which lists what this session worked with. The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Now` has none of the [command buttons](#buttons-on-the-desktop). The terminal has no such view and no such tabs.
+
+| List | What it holds |
+|---|---|
+| RECALLED THIS SESSION | What memory and knowledge searches returned, and memories read by id |
+| STORED THIS SESSION | What was stored or extracted |
+| PINNED | Every pinned memory of every project. The heading counts them (`PINNED (4)`, and `PINNED (200+)` at the most that is read). A memory of a project has the project's name on a dim line under it; a global one has none |
+
+- Calls of the assistant and of its subagents count, newest first. An entry recalled or stored again moves to the top, and a deleted one leaves the lists. An update of an entry's text rewrites its line where it stands, and opening a row brings its line up to date too.
+- Each list shows at most 20 entries, each one line of its text marked `›` and cut to about the pane's width (a quarter more characters than the columns the app reports, for its proportional font; at most 70), and says how many are not shown (`20 of 200 or more shown` from 200 on).
+- Press a row to read its whole text as it is stored now, and press it again to close it. One row is open at a time. It closes by itself when the assistant updates or deletes that memory. An entry that is gone says `no longer stored` and leaves the lists.
+- `/clear`, `/resume` and a reload of the panel empty the session's two lists and bring `Overview` back.
+- The pinned list is read from the server when you press `Now` (press it again to read it anew), when the sidebar opens, and at the end of a turn in which a memory was pinned, unpinned, moved, updated, deleted, imported or stored pinned, by the assistant or a subagent. It is read only while `Now` is shown and the sidebar is placed; a read that was left out is made within a minute of the sidebar being placed again. At most 200 pins are read.
+- When the list cannot be read it says `the pinned list could not be read`, or `the pinned list is not available here` when the server cannot be reached; it never says `nothing pinned` for either.
+- When the storage fell back to another store at the start (`sqlite (cortex failed)`), the pinned list is not read, and the view says that it and the actions are not available.
+
+Under the whole text of a memory are its buttons. Knowledge entries have none, and neither has anything when the storage fell back.
+
+| Button | What it does |
+|---|---|
+| `Pin` | Pins the memory. One that belongs to a project stays with it and applies there; one without a project applies everywhere. `too long to pin` means that it is over the limit for hot entries |
+| `Unpin` | Takes the pin away. The memory stays, in the hot tier |
+| `Forget` | Asks first: the button becomes `Confirm forget`, and only pressing that deletes the memory, permanently. A press on `Confirm forget` within half a second of `Forget`, or of an earlier such press, counts as part of a double click and does nothing. Closing the row, opening another, leaving the view, closing the sidebar or pressing `Pin` or `Unpin` takes the question back |
+
+- `Confirm forget on every machine` is what the button says when the memory is, or may be, shared: on a machine joined to git sync, with a Cortex backend, with the shared `postgres` storage, and when the panel does not know. With git sync the delete reaches the other machines with the next syncs.
+- `Pin` and `Unpin` are there once the pinned list has been read. After one of them neither does anything until the list has been read again; if that read never ends, `/clear` gives it up.
+- One change is made at a time: until it has ended the buttons do nothing. A change that never finishes keeps them blocked, also over `/clear`, until the panel is reloaded or the session is restarted.
+- A change that did not happen leaves the row as it was and says `could not pin`, `could not unpin` or `could not forget`, with `(not available here)` when the server or the tool could not be reached.
+
+Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
+
 ## The line bar
 
 ```
-● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 2/5        Sidebar  Hide
+● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 3 open     Sidebar  Hide
 ```
 
 When something needs attention, `! 2 need attention` takes the place of the pin part.
@@ -102,11 +159,13 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. In the [Now view](#the-now-view-desktop), `Pin`, `Unpin` and `Confirm forget` change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
+
+Pressing a row of the [Now view](#the-now-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 
