@@ -363,12 +363,22 @@ public sealed class StartupContextTests
         Assert.Equal(before, Sha(db.Path_));
     }
 
-    [Fact]
-    public void A_database_without_the_tier_v2_flag_prints_an_empty_object()
+    // session_start writes the flag only on a plain SqliteStore; in cortex mode it never runs the
+    // data move and lists the tables as they are, so the hook does not wait for the flag there.
+    [Theory]
+    [InlineData("local", false)]
+    [InlineData("git", false)]
+    [InlineData("", false)]
+    [InlineData("cortex", true)]
+    public void A_database_without_the_tier_v2_flag_is_read_only_in_cortex_mode(string mode, bool read)
     {
         using var db = new TempDb();
         SeedCurrent(db.Path_, tierV2Flag: false);
-        Assert.Equal("{}", RunOnFile("local", db.Path_));
+
+        var stdout = RunOnFile(mode, db.Path_);
+
+        if (read) Assert.Contains("PIN-ON-FILE", stdout);
+        else Assert.Equal("{}", stdout);
     }
 
     [Fact]

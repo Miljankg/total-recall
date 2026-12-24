@@ -18,6 +18,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.WhatsNew;
 using TotalRecall.TestSupport.Transcripts;
@@ -217,5 +218,40 @@ public sealed class StartupDeliveryWiringTests : IDisposable
             Assert.Contains(Pin, ContextOf(output));
         else
             Assert.Equal("{}", output);
+    }
+
+    // ---- a fresh database, set up by the real composition of each mode that reads the local file ----
+
+    /// <summary>
+    /// A database that only this mode's server has ever opened: the real composition runs one
+    /// session_start, a pin is stored through its store, and then the hook runs. Cortex mode's store
+    /// is a RoutingStore, so session_start never runs the tier v2 migration there and the flag is
+    /// never written (review 2, item 1). The cortex address refuses connections, so nothing leaves
+    /// the machine; git is a stand-in executable on the path the composition is given.
+    /// </summary>
+    [Theory]
+    [InlineData("[storage]\nmode = \"local\"\n")]
+    [InlineData("[storage]\nmode = \"git\"\n")]
+    [InlineData("[storage]\nmode = \"cortex\"\n[cortex]\nurl = \"http://127.0.0.1:1\"\npat = \"test\"\n")]
+    public async Task A_database_set_up_by_each_local_mode_gets_the_memory_block(string config)
+    {
+        var configPath = Path.Combine(DataDir, "config.toml");
+        File.WriteAllText(configPath, config);
+        var gitDir = Path.Combine(_dir, "gitbin");
+        Directory.CreateDirectory(gitDir);
+        File.WriteAllText(Path.Combine(gitDir, OperatingSystem.IsWindows() ? "git.exe" : "git"), "");
+
+        using (var handles = ServerComposition.OpenConfigured(
+            new ConfigLoader().LoadEffectiveConfig(configPath), Db, "assistant", gitDir))
+        {
+            Assert.True(handles.Registry.TryGet("session_start", out var sessionStart));
+            var result = await sessionStart!.ExecuteAsync(null, CancellationToken.None);
+            Assert.False(result.IsError ?? false);
+            handles.Store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts(Pin, Id: "p1"));
+            handles.Store.SetSticky(ContentType.Memory, "p1", true);
+        }
+        MsSqliteConnection.ClearAllPools();
+
+        Assert.Contains(Pin, ContextOf(RunHook()));
     }
 }
