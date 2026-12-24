@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { childEnv, SEED, summarize, aggregate, mcpCalls, storedEntries, claudeCommand } from './run.mjs';
+import { childEnv, SEED, summarize, aggregate, mcpCalls, storedEntries, claudeCommand, DISALLOWED_TOOLS } from './run.mjs';
 
 test('childEnv points the store at the run home and drops anything that could point it elsewhere', () => {
   const parent = {
@@ -164,4 +164,11 @@ test('a run whose session_start imported files from this machine is flagged and 
   const row = (s) => ({ scenario: 'startup', variant: 'v', model: 'm', grades: { hot: true }, correct: true, ...s });
   const cells = aggregate([row(flagged), row(clean)]);
   assert.equal(cells['startup | v | m'].importedFromMachine, 1);
+});
+
+test('the model cannot call the import tools, so nothing from the user profile is read into the store', () => {
+  for (const tool of ['import_host', 'skill_import_host']) {
+    assert.ok(DISALLOWED_TOOLS.includes(`mcp__plugin_total-recall_total-recall__${tool}`), tool);
+  }
+  for (const tool of ['Read', 'Bash', 'WebFetch']) assert.ok(DISALLOWED_TOOLS.includes(tool), tool);
 });

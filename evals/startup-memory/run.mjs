@@ -286,6 +286,14 @@ async function checkClaude(claude) {
   }
 }
 
+// Only total-recall can answer; the working directory is empty. File and web tools are off so a model cannot
+// wander into the machine's own files (or write anywhere), and the two import tools are off so it cannot read
+// another tool's memories or skills from the user profile into the store (the engine's switch also stops them).
+export const DISALLOWED_TOOLS = [
+  'Bash', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Read', 'Grep', 'Glob',
+  'mcp__plugin_total-recall_total-recall__import_host', 'mcp__plugin_total-recall_total-recall__skill_import_host',
+];
+
 function runClaude({ claude, prompt, pluginDir, model, home, cwd, budget }) {
   const args = [
     '-p', prompt,
@@ -298,9 +306,7 @@ function runClaude({ claude, prompt, pluginDir, model, home, cwd, budget }) {
     '--no-session-persistence',
     '--max-budget-usd', String(budget),
     '--allowedTools', 'mcp__plugin_total-recall_total-recall__*',
-    // Only total-recall can answer; the working directory is empty. File and web tools are off so a
-    // model cannot wander into the machine's own files (or write anywhere).
-    '--disallowedTools', 'Bash', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Read', 'Grep', 'Glob',
+    '--disallowedTools', ...DISALLOWED_TOOLS,
   ];
   // ENABLE_CLAUDEAI_MCP_SERVERS=false: no claude.ai connectors (mail, drive...) in eval sessions.
   const env = { ...childEnv(process.env, home), ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };

@@ -13,6 +13,10 @@ public sealed class SkillImportService(
     public async Task<SkillImportSummaryDto[]> ImportAsync(
         string? projectPath, CancellationToken ct)
     {
+        // TOTAL_RECALL_NO_IMPORT: nothing is read from the user profile or pushed (Importers/ImportSwitch.cs).
+        if (Importers.ImportSwitch.Off(Environment.GetEnvironmentVariable(Importers.ImportSwitch.EnvVar)))
+            return [];
+
         var claudeScan = await scanner.ScanAsync(projectPath, ct);
 
         var allSkills = new List<ImportedSkill>(claudeScan.Skills);
